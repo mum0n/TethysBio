@@ -11,9 +11,9 @@ include("test_fixtures.jl")
 
         w_m_imm = calculate_mass(95.0, male; mat = 0)
         w_m_mat = calculate_mass(95.0, male; mat = 1)
-        @test 0.0002665 * 95.0^3.098 ≈ w_m_imm
-        @test 0.0001830 * 95.0^3.160 ≈ w_m_mat
-        @test w_m_mat > 300.0  # ~335 g for 95mm mature male
+        @test 0.0001830 * 95.0^3.160 ≈ w_m_imm
+        @test 0.0002665 * 95.0^3.098 ≈ w_m_mat
+        @test w_m_mat > 300.0  # ~352 g for 95mm mature male
 
         # 2. Degree-day accumulation and molt conditions
         p = IBMParameters()

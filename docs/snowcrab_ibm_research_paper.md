@@ -29,7 +29,7 @@ Resolving snow crab population dynamics requires accounting for specific physiol
 
 Unlike homarid lobsters (*Homarus americanus*), which continue to molt throughout adult life, *C. opilio* undergoes a determinate terminal molt to morphometric maturity, after which all somatic growth permanently ceases (Conan and Comeau 1986, Sainte-Marie et al. 1995, Sainte-Marie and Sainte-Marie 1999). 
 
-The species exhibits pronounced sexual size dimorphism. Morphometrically mature males attain carapace widths between 95 and 150 mm across developmental stages 11 to 14, developing hyper-allometric chelae utilized in agonistic male-male competition and female mate-guarding. In contrast, females undergo terminal molt earlier at stages 9 to 11, attaining carapace widths between 50 and 85 mm and developing an expanded, circular abdomen adapted for external egg brooding (Alunno-Bruscia and Sainte-Marie 1998, Comeau et al. 1998).
+The species exhibits pronounced sexual size dimorphism. Morphometrically mature males attain carapace widths between 95 and 150 mm across developmental stages 11 to 14, developing hyper-allometric chelae used in agonistic male-male competition and female mate-guarding. In contrast, females undergo terminal molt earlier at stages 9 to 11, attaining carapace widths between 50 and 85 mm and developing an expanded, circular abdomen adapted for external egg brooding (Alunno-Bruscia and Sainte-Marie 1998, Comeau et al. 1998).
 
 The developmental chronology from hatching to morphometric maturity spans six to eight years. While early post-larval benthic instars molt multiple times per year, adolescent stages (instars 7 and older) transition to an annual molting cycle synchronized with late winter and early spring. When thermal degree-day accumulation or internal energetic reserves fall below critical thresholds, individuals skip-molt, remaining in their current instar for an additional year before re-evaluating ecdysis (Sainte-Marie et al. 1995, Dawe et al. 2012).
 
@@ -93,11 +93,11 @@ During the population-level closed-loop phase, aggregate cohorts are advanced, m
 
 Crustacean development proceeds through discontinuous instars separated by ecdysial shedding of the exoskeleton. Stages 1 and 2 represent pelagic Zoea I and Zoea II stages, with mean carapace dimensions of $1.8 \pm 0.1$ mm and $2.8 \pm 0.15$ mm, respectively. Stage 3 represents the pelagic Megalopa stage ($3.5 \pm 0.2$ mm). Stage 4 represents the first benthic post-larval instar, appearing at approximately 10.7 mm.
 
-Pelagic larval progression follows empirical rearing observations documented by Ouellet and Sainte-Marie (2018). Advancement across larval instars requires accumulation of physiological degree-days:
+Pelagic larval progression follows empirical rearing observations documented by Ouellet and Sainte-Marie (2018). Advancement across larval instars and benthic stages requires accumulation of Boltzmann-Arrhenius physiological degree-days anchored at $(T_{\text{ref}} - T_0)$ at reference temperature $T_{\text{ref}} = 3.0^\circ\text{C}$ and threshold temperature $T_0 = -1.5^\circ\text{C}$:
 
-$$\Delta \text{DD} = \max(0, T - T_0) \Delta t$$
+$$r(T) = \exp\!\left[-\frac{E_a}{k_B}\left(\frac{1}{\max(270.0, T + 273.15)} - \frac{1}{T_{\text{ref}} + 273.15}\right)\right], \qquad \Delta \text{DD} = (T_{\text{ref}} - T_0) \cdot r(T) \, \Delta t$$
 
-evaluated relative to a developmental threshold temperature $T_0 = -1.5^\circ\text{C}$. Transitions from Zoea I to Zoea II, Zoea II to Megalopa, and Megalopa to benthic recruit each require approximately 270 degree-days (spanning 225 to 350 degree-days across ambient temperatures of 2.8 to 7.8°C), subject to minimum intermolt intervals of 36, 36, and 42 days. An over-age developmental hazard penalizes delayed instars that remain unmolted past 84 days by adding an excess daily mortality hazard:
+where $E_a = 0.55\text{ eV}$ ($k_B = 8.617333262 \times 10^{-5}\text{ eV K}^{-1}$). Transitions from Zoea I to Zoea II, Zoea II to Megalopa, and Megalopa to benthic recruit each require 270 degree-days per stage, subject to minimum intermolt intervals of 36, 36, and 42 days. An over-age developmental hazard penalizes delayed instars that remain unmolted past 84 days by adding an excess daily mortality hazard:
 
 $$\Delta M_{\text{age}} = 0.05 \cdot \frac{\text{days} - 84}{10}$$
 
@@ -153,7 +153,7 @@ Individual wet body mass $W$ (g) scales allometrically with carapace width $CW$ 
 
 $$W = \alpha_{\text{wt}} \cdot CW^{\beta_{\text{wt}}}$$
 
-Parameter values vary with sex and morphometric maturity. Immature males exhibit scaling coefficients $\alpha_{\text{wt}} = 0.0002665$ and $\beta_{\text{wt}} = 3.098$. Morphometrically mature males exhibit $\alpha_{\text{wt}} = 0.0001830$ and $\beta_{\text{wt}} = 3.160$, reflecting the hyper-allometric enlargement of chelae. Immature females exhibit $\alpha_{\text{wt}} = 0.0003440$ and $\beta_{\text{wt}} = 2.980$, whereas mature females exhibit $\alpha_{\text{wt}} = 0.0004500$ and $\beta_{\text{wt}} = 2.920$, capturing the widening of the brood chamber.
+Parameter values vary with sex and morphometric maturity. Following Hébert et al. (2002), immature males exhibit scaling coefficients $\alpha_{\text{wt}} = 0.0001830$ and $\beta_{\text{wt}} = 3.160$, whereas morphometrically mature males exhibit $\alpha_{\text{wt}} = 0.0002665$ and $\beta_{\text{wt}} = 3.098$, reflecting the hyper-allometric enlargement of chelae. Immature females exhibit $\alpha_{\text{wt}} = 0.0003440$ and $\beta_{\text{wt}} = 2.980$, whereas mature females exhibit $\alpha_{\text{wt}} = 0.0004500$ and $\beta_{\text{wt}} = 2.920$, capturing the widening of the brood chamber.
 
 ## 3.5 Multivariate Empirical Covariance Parameterization
 
@@ -179,43 +179,43 @@ In the fully featured configuration, ecdysis requires satisfying a composite phy
 
 $$\Phi_{\text{molt}} = (\text{stage} \neq \text{adult}) \land (t - t_{\text{molt}} \ge \Delta t_{\min}) \land (\text{DD} \ge \text{DD}_{\text{req}}) \land \Psi_{\text{season}}(\iota, t) \land (E \ge E_{\text{req}})$$
 
-Cumulative thermal degree-days $\text{DD}(t) = \sum_{\tau} \max(0, T(\tau) - T_0) \Delta t$ are integrated above $T_0 = 0.0^\circ\text{C}$. For adolescent crabs ($\iota \ge 7$), the seasonal window $\Psi_{\text{season}}$ restricts ecdysis to days 15 through 140 of the calendar year. Failure to satisfy these criteria within the window induces an annual skip-molt, deferring ecdysis to the subsequent year. When the gate is satisfied, the transition hazard scales with degree-day sufficiency:
+Cumulative physiological degree-days $\text{DD}(t) = \sum_{\tau} (T_{\text{ref}} - T_0) \, r(T(\tau)) \, \Delta t$ are integrated per stage and reset upon ecdysis. For adolescent crabs ($\iota \ge 13$), the seasonal window $\Psi_{\text{season}}$ restricts ecdysis to days 15 through 140 of the calendar year. Failure to satisfy these criteria within the window induces an annual skip-molt, deferring ecdysis to the subsequent year. When the gate is satisfied, the transition hazard scales with degree-day sufficiency:
 
-$$p_{\text{molt}} = 1 - \exp(-\lambda_{\text{molt}} \Delta t), \quad \lambda_{\text{molt}} = 0.15 \times \min\left(\frac{\text{DD}}{\text{DD}_{\text{req}}}, 3.0\right)$$
+$$p_{\text{molt}} = 1 - \exp(-\lambda_{\text{molt}} \Delta t), \quad \lambda_{\text{molt}} = 0.15 \times \min\left(\frac{\text{DD}}{\text{DD}_{\text{req}}}, 3.0\right) \times \Phi_{\text{therm}}(T)$$
 
-Completing ecdysis incurs a substantial energetic cost, retaining a fraction $\kappa_{\text{retain}} = 0.20$ of accumulated reserves ($E \leftarrow 0.20 E$) to account for cuticular synthesis and exuvial shedding.
+Completing ecdysis enforces mass conservation by deducting structural wet-mass accretion $\Delta W = \max(0, W_{\text{post}} - W_{\text{pre}})$ directly from accumulated somatic energy reserves ($E_{\text{post}} = \max(0, \min(\kappa_{\text{retain}} E_{\text{pre}}, E_{\text{pre}} - \Delta W))$ with $\kappa_{\text{retain}} = 0.10$), and constraining $W_{\text{post}} \le W_{\text{pre}} + \max(0, E_{\text{pre}})$ when reserves are limiting.
 
 ## 3.7 Individual Bioenergetics and Metabolic Scaling
 
-In the fully featured configuration, individual energy reserve dynamics follow:
+In the fully featured configuration, individual energy reserve dynamics (in wet-mass-equivalent reserve units, g) follow:
 
-$$\frac{dE_i}{dt} = \eta_{\text{assim}} \cdot I_i(CW_i, F, T) - M_{\text{basal}}(W_i, T) - C_{\text{locomotion}}$$
+$$\frac{dE_i}{dt} = \eta_{\text{assim}} (1 - \text{SDA}) \cdot I_i(W_i, F, T) - M_{\text{basal}}(W_i, T)$$
 
-where $\eta_{\text{assim}} = 0.75$ is assimilation efficiency and $C_{\text{locomotion}}$ represents movement costs. Ingestion follows a Holling Type II functional response scaled allometrically to carapace width and ambient temperature:
+where $\eta_{\text{assim}} = 0.75$ is assimilation efficiency and $\text{SDA} = 0.15$ is specific dynamic action. Ingestion follows a Holling Type II functional response scaled allometrically to wet body mass and modulated by a unimodal Gaussian thermal performance curve centered at $T_{\text{opt}} = 3.0^\circ\text{C}$ ($\sigma_T = 2.5^\circ\text{C}$):
 
-$$I_i(CW_i, F, T) = I_{\max} \cdot \left(\frac{F(x, y)}{F(x, y) + K_F}\right) \cdot CW_i^{\theta_I} \cdot Q_{10, I}^{(T - T_{\text{ref}})/10}$$
+$$I_i(W_i, F, T) = \min\!\left(I_{\max} \cdot \left(\frac{F(x, y)}{F(x, y) + K_F}\right) \cdot W_i^{0.75} \cdot \exp\!\left(-\frac{(T - T_{\text{opt}})^2}{2\sigma_T^2}\right),\; \frac{F(x, y)}{\Delta t}\right)$$
 
-with maximum intake coefficient $I_{\max} = 0.10$, half-saturation constant $K_F = 100.0$, scaling exponent $\theta_I = 0.80$, thermal quotient $Q_{10, I} = 2.0$, and reference temperature $T_{\text{ref}} = 3.0^\circ\text{C}$.
+with maximum intake coefficient $I_{\max} = 0.05$ and half-saturation constant $K_F = 2.0$.
 
-Basal metabolic expenditure obeys Kleiber's 3/4-power mass scaling law:
+Basal metabolic expenditure obeys Kleiber's 3/4-power mass scaling law coupled with the Boltzmann-Arrhenius factor $r(T)$ ($E_a = 0.55\text{ eV}$, $T_{\text{ref}} = 3.0^\circ\text{C}$):
 
-$$M_{\text{basal}}(W_i, T) = m_0 \cdot W_i^{0.75} \cdot Q_{10, M}^{(T - T_{\text{ref}})/10}$$
+$$M_{\text{basal}}(W_i, T) = m_0 \cdot W_i^{0.75} \cdot r(T)$$
 
-where baseline metabolic coefficient $m_0 = 0.008$ and metabolic thermal sensitivity $Q_{10, M} = 2.1$. When energy expenditure exceeds intake, reserves become negative ($E_i < 0$), inducing progressive starvation mortality. In the baseline configuration, bioenergetic balances are bypassed, and individuals experience neither nutritional deficits nor food-mediated mortality.
+where baseline metabolic coefficient $m_0 = 0.01$ at $T_{\text{ref}}$. When energy expenditure exceeds assimilated intake, reserves become negative ($E_i < 0$), inducing progressive starvation mortality. In the baseline configuration, bioenergetic balances are bypassed, and individuals experience neither nutritional deficits nor food-mediated mortality.
 
 ## 3.8 Reproduction, Spermathecal Buffering, and Incubation
 
 In the baseline configuration, receptive mature females encounter mature males within a local neighborhood radius of two lattice units. Copulation results in immediate extrusion of an egg clutch without sperm storage, and embryos incubate for a constant period of 365 days.
 
-In the fully featured configuration, mating involves size-assortative competition among local adult males. Males with larger carapace width gain priority in mate-guarding and pairing. Copulation charges the female spermatheca to maximum capacity ($S_i \leftarrow 3$ viable clutches). In subsequent breeding seasons, females with $S_i \ge 1$ fertilize and extrude broods autonomously even when males are absent, decrementing stored clutches ($S_{i, t+1} = S_{i, t} - 1$). Fecundity scales allometrically with carapace width, differentiating primiparous females producing their first clutch from multiparous females producing subsequent clutches (Sainte-Marie 1993):
+In the fully featured configuration, mating involves size-assortative competition among local adult males. Males with larger carapace width gain priority in mate-guarding and pairing. Copulation charges the female spermatheca to capacity ($S_i \leftarrow 2$ viable clutches for legal males, $1$ for sublegal males). In subsequent breeding seasons, females with $S_i \ge 1$ fertilize and extrude broods autonomously even when males are absent, decrementing stored clutches ($S_{i, t+1} = S_{i, t} - 1$). Fecundity scales allometrically with carapace width, differentiating primiparous females producing their first clutch from multiparous females producing subsequent clutches (Sainte-Marie 1993):
 
 $$F_{\text{primi}}(CW) \approx 0.1893 \cdot CW^{2.9400}, \quad F_{\text{multi}}(CW) \approx 1.0371 \cdot CW^{2.5811}$$
 
-Incubation duration varies inversely with ambient bottom water temperature:
+Embryonic incubation duration and spring emergence timing are governed by the local annual-mean benthic temperature $\bar{T}_{\text{bottom}}$ via the Arrhenius rate factor $r(\bar{T}_{\text{bottom}})$:
 
-$$\tau_{\text{incubation}} = 365.0 \cdot \left(\frac{5.0}{\max(1.0, \bar{T}_{\text{bottom}})}\right)^{0.30}$$
+$$\tau_{\text{mat}} = \frac{365.0}{r(\bar{T}_{\text{bottom}})}, \qquad p_{\text{biennial}} = \text{clamp}\!\left(\frac{\tau_{\text{mat}} - 365.0}{100.0},\; 0.0,\; 1.0\right)$$
 
-yielding an incubation span of 365 days at 5.0°C and expanding to 730 days (biennial reproduction) in sub-zero waters below 0.5°C.
+assigning an integer brooding span of 1 year (annual) at $\bar{T}_{\text{bottom}} \ge 3.0^\circ\text{C}$ and transitioning smoothly to 2 years (biennial) at $\bar{T}_{\text{bottom}} \le 0.0^\circ\text{C}$, while drawing the within-year emergence timestamp from a truncated Normal distribution over the Jan 1 – Apr 30 spring window ($\text{DOY} \in [1, 120]$) with modal day $\mu_{\text{doy}} = \text{clamp}(60.0 / r(\bar{T}_{\text{bottom}}), 11.0, 110.0)$ and $\sigma = 20.0\text{ d}$.
 
 ## 3.9 Carapace Condition Progression and Multi-Driver Natural Mortality
 
@@ -223,11 +223,11 @@ Following terminal ecdysis, adult cuticular condition advances through five stan
 
 $$P(\text{advance } CC) = 1 - \exp(-\lambda_{cc} \cdot \Delta t), \quad \lambda_{cc} \approx \frac{0.35}{365.0}\text{ day}^{-1}$$
 
-In the fully featured configuration, natural mortality integrates five distinct components:
+In the fully featured configuration, natural mortality integrates five distinct daily hazard rates:
 
-$$M_{\text{total}} = M_{\text{senescence}} + M_{\text{predation}}(CW) + M_{\text{starvation}}(E) + M_{\text{thermal}}(T) + M_{\text{shell}}(CC)$$
+$$H_{\text{total}} = h_{\text{senescence}} + h_{\text{predation}}(CW) + h_{\text{starvation}}(E) + h_{\text{thermal}}(T) + h_{\text{shell}}(CC)$$
 
-Adult senescence imposes a baseline rate $M_0 / 365$ with $M_0 = 0.20\text{ yr}^{-1}$. Size-dependent predation risk declines exponentially with carapace width:
+Over a time step of duration $\Delta t$, these hazards combine under a competing-risks formulation so that overall step mortality is $P_{\text{mort}} = 1 - \exp(-H_{\text{total}} \Delta t)$ and each cause $k$ contributes $P_k = P_{\text{mort}} \cdot h_k / H_{\text{total}}$. Adult senescence imposes a baseline rate $M_0 / 365$ with $M_0 = 0.20\text{ yr}^{-1}$. Size-dependent predation risk declines exponentially with carapace width:
 
 $$M_{\text{predation}} = \frac{0.15}{365} \exp(-0.03 \cdot (CW - 5.0))$$
 
@@ -305,19 +305,19 @@ Table 1: Comparison of physiological, behavioral, and demographic assumptions be
 
 # 6. Model Verification and Benchmark Testing
 
-The simulation codebase is supported by a comprehensive suite of automated verification tests implemented in `test/runtests.jl`.
+The simulation codebase is verified by the automated test suite in `test/runtests.jl`.
 
-Morphometric invariants are validated by testing that empirical modal boundaries preserve strict monotonic ordering ($CW_{\min}(\iota) < CW_{\max}(\iota)$) across all instars. Growth increment routines are verified against published empirical regression intervals, ensuring that simulated size transitions match empirical distributions with expected phenotypic variances ($\sigma = 0.045$). Maturity ogive algorithms are checked to confirm that the median size at maturity satisfies $P(\text{mature} \mid CW_{50}) = 0.50$ for both sexes, and that terminal molt invariance is strictly maintained upon transition to adult status. Length-mass equations ($W = \alpha CW^\beta$) are verified against published allometric benchmarks for all sex and maturity groups.
+Morphometric invariants are validated by testing that empirical modal boundaries preserve strict monotonic ordering ($CW_{\min}(\iota) < CW_{\max}(\iota)$) across all instars. Growth increment routines are verified against published empirical regression intervals to confirm that simulated size transitions match empirical distributions with expected phenotypic variances ($\sigma = 0.045$). Maturity ogive algorithms are checked to confirm that the median size at maturity satisfies $P(\text{mature} \mid CW_{50}) = 0.50$ for both sexes, and that terminal molt invariance is strictly maintained upon transition to adult status. Length-mass equations ($W = \alpha CW^\beta$) are verified against published allometric benchmarks for all sex and maturity groups.
 
 Stepping dynamics are verified across both architectural pipelines. Under the baseline pipeline, tests confirm that molting follows elapsed intermolt intervals without thermal dependence, that female fertilization occurs directly without multi-year spermathecal accumulation, that spatial dispersal follows unbiased diffusion, and that food constraints remain inactive. Under the fully featured pipeline, tests verify that degree-days accumulate monotonically, that metabolic costs scale with $W^{0.75}$, that cuticular wear advances through categories 1 to 5, that multi-driver mortality counters correctly attribute deaths, and that habitat taxis directs displacement toward thermal optima.
 
-The empirical covariance matrix parameterization is verified by confirming the positive-definiteness of $\hat{\mathbf{\Sigma}}$ and validating that synthetic agents generated via Cholesky sampling reproduce target correlation structures. Stock biomass calculations are verified for mathematical consistency, ensuring that total biomass strictly exceeds spawning biomass and that commercial male biomass reflects the 95 mm legal threshold. Stock-recruitment algorithms are tested by non-linear estimation of Beverton-Holt and Ricker curves. Macro-ecological estimators are validated through process-error regressions and grid-search fits for Schaefer and Delay-Difference models. Retrospective peeling routines are tested across sequential peels, verifying degrees-of-freedom bounds and classifying Mohn's $\rho$ within target bounds ($|\rho| \le 0.20$). Finally, Generalized Leslie transition matrices are tested to confirm non-negative entry bounds, dominant real eigenvalues ($\lambda_1 > 0$), and normalized stable stage and elasticity vectors ($\sum w_i = 1.0$, $\sum E_{ij} = 1.0$).
+The empirical covariance matrix parameterization is verified by confirming the positive-definiteness of $\hat{\mathbf{\Sigma}}$ and validating that synthetic agents generated via Cholesky sampling reproduce target correlation structures. Stock biomass calculations are checked to confirm that total biomass exceeds spawning biomass and that commercial male biomass reflects the 95 mm legal threshold. Stock-recruitment algorithms are tested by non-linear estimation of Beverton-Holt and Ricker curves. Macro-ecological estimators are validated through process-error regressions and grid-search fits for Schaefer and Delay-Difference models. Retrospective peeling routines are tested across sequential peels, verifying degrees-of-freedom bounds and classifying Mohn's $\rho$ within target bounds ($|\rho| \le 0.20$). Finally, Generalized Leslie transition matrices are tested to confirm non-negative entry bounds, dominant real eigenvalues ($\lambda_1 > 0$), and normalized stable stage and elasticity vectors ($\sum w_i = 1.0$, $\sum E_{ij} = 1.0$).
 
 # 7. Discussion and Future Extensions
 
 The individual-based framework established here resolves the tension between computational tractability and eco-physiological realism in decapod population modeling. By formalizing a configurable toggle architecture within a unified simulation engine, the model serves dual roles: providing an agile reference operating model for stock assessment calibration, while functioning as a mechanistic platform for exploring climate-driven physiological stress.
 
-Several extensions represent natural research priorities. Coupling the simulation lattice with three-dimensional hydrodynamic circulation models (such as NEMO or FVCOM) will permit explicit advection of pelagic zoeal and megalopal larvae, resolving spatial connectivity between spawning grounds and juvenile nursery habitats. Incorporating climate projection scenarios will facilitate evaluation of warming trends within the Cold Intermediate Layer of the Northwest Atlantic, quantifying risks of metabolic starvation and recruitment collapse under marine heatwaves. Multi-species trophic coupling, particularly integrating dynamic predation fields for Atlantic cod and Atlantic halibut along with endogenized juvenile cannibalism, will improve representation of top-down mortality. Finally, the framework provides an operating model suitable for formal Management Strategy Evaluation, enabling rigorous testing of harvest control rules, soft-shell closure mechanisms, and spatial marine protected areas.
+Several extensions represent natural research priorities. Coupling the simulation lattice with three-dimensional hydrodynamic circulation models (such as NEMO or FVCOM) will permit explicit advection of pelagic zoeal and megalopal larvae, resolving spatial connectivity between spawning grounds and juvenile nursery habitats. Incorporating climate projection scenarios will support evaluation of warming trends within the Cold Intermediate Layer of the Northwest Atlantic, quantifying risks of metabolic starvation and recruitment collapse under marine heatwaves. Multi-species trophic coupling, particularly integrating dynamic predation fields for Atlantic cod and Atlantic halibut along with endogenized juvenile cannibalism, will improve representation of top-down mortality. Finally, the framework provides an operating model for Management Strategy Evaluation of harvest control rules, soft-shell closures, and marine protected areas.
 
 # 8. References
 

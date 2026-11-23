@@ -14,7 +14,6 @@ using Random
 using Statistics
 using DataFrames
 using CairoMakie
-import GLMakie
 
 """
     resolve_configuration_files(; explicit_path="")
@@ -155,7 +154,8 @@ function parse_cli_args(args::AbstractVector)
             return (k_str, v_str, idx)
         elseif startswith(tok, '-')
             k_str = lstrip(tok, '-')
-            if idx < length(argv) && !startswith(argv[idx + 1], '-')
+            if idx < length(argv) &&
+               (!startswith(argv[idx + 1], '-') || tryparse(Float64, argv[idx + 1]) !== nothing)
                 return (k_str, argv[idx + 1], idx + 1)
             else
                 return (k_str, "true", idx)
@@ -173,7 +173,7 @@ function parse_cli_args(args::AbstractVector)
     # the later occurrence wins.
     custom_config_path = ""
     idx = 1
-    while idx <= length(args)
+    while idx <= length(argv)
         k_str, v_str, next_idx = extract_key_val(idx)
         if k_str == "config"
             custom_config_path = v_str
@@ -209,7 +209,7 @@ function parse_cli_args(args::AbstractVector)
     before_cli = copy(config)
 
     i = 1
-    while i <= length(args)
+    while i <= length(argv)
         k_str, v_str, next_i = extract_key_val(i)
         i = (next_i > i) ? (next_i + 1) : (i + 1)
 
@@ -232,21 +232,24 @@ function parse_cli_args(args::AbstractVector)
             config[:notebook] = coerce_config_value(Bool, v_str)
         elseif k_str == "html"
             config[:html] = coerce_config_value(Bool, v_str)
-        elseif k_str in ("temp_base", "temp_amplitude")
-            # Legacy aliases for the thermal parameters.
-            alias = k_str == "temp_base" ? :temp_offset : :temp_multiplier
-            config[alias] = coerce_config_value(Float64, v_str)
-            config[Symbol(k_str)] = config[alias]
         elseif k_str == "config"
             # Already consumed by the pre-scan that located the configuration
             # files; it is recorded on the config dict rather than set here.
         elseif k_str == "grid"
             # `grid` is the `(nx, ny)` pair form of the `grid_nx`/`grid_ny`
             # parameters; `sync_grid_dimensions!` propagates it to both.
-            parts = parse.(Int, [strip(p) for p in split(replace(v_str, r"[\(\)\[\]]" => ""), ',')])
-            config[:grid] = (parts[1], parts[2])
+            raw_parts = [strip(p) for p in split(replace(v_str, r"[\(\)\[\]]" => ""), ',')]
+            parts = [tryparse(Int, p) for p in raw_parts]
+            if length(parts) != 2 || any(p -> p === nothing || p <= 0, parts)
+                throw(ArgumentError("Invalid --grid value '$(v_str)': expected two positive integers, e.g. 100,100"))
+            end
+            config[:grid] = (something(parts[1]), something(parts[2]))
         elseif k_str == "n_agents"
-            config[:n_agents] = parse(Int, strip(v_str))
+            n_val = tryparse(Int, strip(v_str))
+            if n_val === nothing || n_val < 0
+                throw(ArgumentError("Invalid --n_agents value '$(v_str)': expected a non-negative integer"))
+            end
+            config[:n_agents] = n_val
         else
             sym_k = Symbol(k_str)
             declared = config_field_type(sym_k)
@@ -307,9 +310,9 @@ alternative spellings: an unrecognized name is reported and ignored.
 
 Flags:
   --config=<Path>            Configuration file (TOML format)
-  --gui=<Bool>               Launch the interactive real-time scrollable GLMakie dashboard
+  --gui=<Bool>               Deprecated alias for --html=true (GLMakie GUI removed)
   --notebook=<Bool>          Launch the reactive Pluto.jl notebook server
-  --html=<Bool>              Launch the interactive Pluto browser dashboard
+  --html=<Bool>              Launch the standalone interactive HTML browser dashboard
   --help                     Show this help message
 
 Common parameters (see configs/default.toml for the full list):
@@ -416,7 +419,7 @@ function print_simulation_report(
         end
     end
     println(io, "="^80)
-    println()
+    println(io)
 end
 
 """
@@ -525,20 +528,8 @@ function run_ibm_cli(args::AbstractVector = ARGS)::Int
     end
 
     if get(config, :gui, false) || get(config, :gui_simple, false)
-        println("="^80)
-        println(" Launching Organism IBM GUI Dashboard (GLMakie)...")
-        println("="^80)
-        fig, state = launch_organism_gui(
-            config;
-            display_window = true
-        )
-        println(" GUI launched. Close the window to terminate.")
-        try
-            screen = GLMakie.display(fig)
-            wait(screen)
-        catch
-        end
-        return 0
+        println(" Note: GLMakie GUI has been removed; launching HTML dashboard instead.")
+        return launch_web_dashboard(config)
     end
 
     config[:output_dir] = tethysbio_project_path(config[:output_dir])
@@ -553,8 +544,8 @@ function run_ibm_cli(args::AbstractVector = ARGS)::Int
     @printf("   - Agents          : %d\n", n_init)
     @printf("   - Days            : %d (%.2f years)\n", config[:days], config[:days] / 365.0)
     @printf("   - Grid Size       : %d x %d\n", config[:grid][1], config[:grid][2])
-    t_offset = get(config, :temp_offset, get(config, :temp_base, 0.0))
-    t_mult = get(config, :temp_multiplier, get(config, :temp_amplitude, 1.0))
+    t_offset = get(config, :temp_offset, 0.0)
+    t_mult = get(config, :temp_multiplier, 1.0)
     f_prob = get(config, :fishing_probability_daily, 0.0)
     carrying_cap = get(config, :benthic_carrying_capacity, 300.0)
     @printf("   - Temperature     : offset %+.1f °C, multiplier %.2f×\n", t_offset, t_mult)

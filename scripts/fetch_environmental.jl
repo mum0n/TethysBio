@@ -2,7 +2,7 @@
 # scripts/fetch_environmental.jl
 #
 # One-time, re-runnable acquisition of the regional environmental datasets used
-# by every TethysBio frontend (GLMakie GUI, HTML dashboard, Pluto notebook):
+# by every TethysBio frontend (HTML dashboard, Pluto notebook):
 #
 #   1. ETOPO 2022 15-arc-second (~450 m) bathymetry for the full Scotian Shelf
 #      domain (lon -66.5 .. -57.5, lat 42.0 .. 48.5), stored as
@@ -309,9 +309,8 @@ const COASTLINE_DOMAIN_MARGIN_LAT = 0.7
 
 function coastline_sources()
     candidates = [
-        "C:/Users/Nathalie/projects/lakehouse/GeoOceanModel/scotian_shelf/inputs/coastline.parquet",
-        "C:/Users/Nathalie/projects/lakehouse/GeoOceanModel/default/inputs/coastline.parquet",
         joinpath(DATA_DIR, "coastline.parquet"),
+        joinpath(DATA_DIR, "inputs", "coastline.parquet"),
     ]
     return filter(isfile, candidates)
 end
@@ -352,7 +351,10 @@ function fetch_coastline(; force::Bool = false, verbose::Bool = true)
     verbose && println("[coastline] parsing $(srcs[1]) ...")
 
     df = open(srcs[1], "r") do io
-        DataFrame(Parquet2.Dataset(io))
+        ds = Parquet2.Dataset(io)
+        out = DataFrame(ds; copycols = true)
+        close(ds)
+        return out
     end
 
     raw = Vector{Vector{Float64}}()

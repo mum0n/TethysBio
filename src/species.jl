@@ -287,6 +287,7 @@ function maturity(
     else
         l50_base
     end
+    l50 > 0.0 || throw(DomainError(l50, "Maturity L50 must be positive"))
 
     linear_pred = slope * (log_size - log(l50))
     if linear_pred > 40.0
@@ -334,7 +335,16 @@ function fecundity(
     param_type = if fecundity_parameterization !== nothing
         fecundity_parameterization
     elseif method !== nothing
-        occursin("st.marie", method) ? "st.marie" : "moncton"
+        if occursin("st.marie", method)
+            "st.marie"
+        elseif occursin("moncton", method) ||
+               occursin("primiparous", method) ||
+               occursin("multiparous", method)
+            "moncton"
+        else
+            error("Unknown fecundity method: $(method). " *
+                  "Valid options include 'moncton', 'st.marie', 'primiparous', 'multiparous'")
+        end
     else
         behavior.params.fecundity_parameterization
     end
@@ -402,8 +412,20 @@ function fecundity(
     return fecundity(behavior, size; kwargs...)
 end
 
-fecundity(size::AbstractArray; kwargs...) =
-    fecundity.(Ref(SpeciesBehaviorImpl()), size; kwargs...)
+function fecundity(
+    size::AbstractArray;
+    params::Union{Nothing, SpeciesParams, IBMParameters} = nothing,
+    kwargs...
+)
+    behavior = if params === nothing
+        SpeciesBehaviorImpl()
+    elseif params isa SpeciesParams
+        SpeciesBehaviorImpl(params)
+    else
+        SpeciesBehaviorImpl(params.species)
+    end
+    return [fecundity(behavior, s; kwargs...) for s in size]
+end
 
 """
     selectivity(behavior::SpeciesBehaviorImpl, size::Real; s50=nothing, s50_sigma=nothing)
@@ -589,7 +611,8 @@ function build_stages(
                         stg >= sp.leslie_first_legal_stage_male)
             is_term = (stg == male_limit)
             lbl = is_term ? "Stage $(stg)+ Male" : "Stage $(stg) Male"
-            wt = calculate_mass(behavior, size_m, :male; mat = is_legal ? 1 : 0)
+            is_mat = (size_m >= sp.maturity_l50_male) ? 1 : 0
+            wt = calculate_mass(behavior, size_m, :male; mat = is_mat)
             push!(
                 stages,
                 StageDefinition(
@@ -710,9 +733,8 @@ min_intermolt_days(stage::Int) = min_intermolt_days(SpeciesBehaviorImpl(), stage
 
 function min_intermolt_days(behavior::SpeciesBehavior, stage_cat::LifeStage, stage::Int = 0)
     # Route through the stage-indexed form so the pelagic mapping is written once.
-    # This overload and the `Int` overload used to each restate that egg, zoea and
-    # megalopa are stages 0, 1 and 2, and the stage-indexed form already reads the
-    # larval schedules for exactly those stages.
+    # Egg, zoea, and megalopa map to stages 0, 1, and 3 in `intermolt_days_larval`
+    # (`0 = Egg`, `1 = z1`, `2 = z2`, `3 = megalopa`).
     idx = life_stage_index(stage_cat)
     return min_intermolt_days(behavior, idx === nothing ? stage : idx)
 end
@@ -724,17 +746,16 @@ min_intermolt_days(stage_cat::LifeStage, stage::Int = 0) =
     life_stage_index(stage_cat::LifeStage)
 
 Developmental stage number a pelagic life stage occupies, which is the index into
-`intermolt_days_larval` and `degree_days_larval`.
+`intermolt_days_larval` and `degree_days_larval` (`0 = Egg`, `1 = z1`, `2 = z2`,
+`3 = megalopa`).
 
 `nothing` for a stage that is not pelagic. `LifeStage` also names `juvenile` and
 `adult`, and those have no fixed developmental stage number of their own: the
-caller's own `stage` argument is the answer for them. Collapsing them into the
-megalopa index, which is what a three-branch `?:` does, silently answered a
-juvenile's question with the megalopa's numbers.
+caller's own `stage` argument is the answer for them.
 """
 life_stage_index(stage_cat::LifeStage) = stage_cat === egg ? 0 :
                                         stage_cat === zoea ? 1 :
-                                        stage_cat === megalopa ? 2 : nothing
+                                        stage_cat === megalopa ? 3 : nothing
 
 """
     required_degree_days(behavior::SpeciesBehavior, stage::Int)
@@ -801,6 +822,148 @@ function perform_development!(
     return nothing
 end
 
+const BOLTZMANN_EV_PER_K = 8.617333262e-5
+
+"""
+    arrhenius_rate(T_celsius; Ea_eV = 0.55, T_ref_C = 3.0) -> Float64
+
+Dimensionless Boltzmann-Arrhenius physiological rate factor relative to `T_ref_C`:
+
+```math
+r(T) = \\exp\\!\\left(-\\frac{E_a}{k_B}\\left(\\frac{1}{\\max(270.0, T + 273.15)} - \\frac{1}{T_{\\text{ref}} + 273.15}\\right)\\right)
+```
+"""
+@inline function arrhenius_rate(
+    T_celsius::Real;
+    Ea_eV::Real = 0.55,
+    T_ref_C::Real = 3.0
+)::Float64
+    T_K = max(270.0, Float64(T_celsius) + 273.15)
+    T_ref_K = Float64(T_ref_C) + 273.15
+    return exp(-(Float64(Ea_eV) / BOLTZMANN_EV_PER_K) * (1.0 / T_K - 1.0 / T_ref_K))
+end
+
+"""
+    arrhenius_hatch_rate(T_celsius; Ea_eV = 0.55, T_ref_C = 3.0) -> Float64
+
+Dimensionless Arrhenius embryonic development rate factor relative to `T_ref_C`, aligned
+with `TethysDrift.arrhenius_hatch_rate`.
+"""
+@inline function arrhenius_hatch_rate(
+    T_celsius::Real;
+    Ea_eV::Real = 0.55,
+    T_ref_C::Real = 3.0
+)::Float64
+    return arrhenius_rate(T_celsius; Ea_eV = Ea_eV, T_ref_C = T_ref_C)
+end
+
+"""
+    arrhenius_degree_day_increment(temp, dt = 1.0; params = IBMParameters()) -> Float64
+
+Compute the Arrhenius-scaled physiological degree-day increment over time step `dt`.
+Anchored at `(T_ref - temp_base_degreedays)` at `T_ref = phenology.hatch_temp_ref` (3.0 °C),
+preserving existing stage `degree_days_schedule` and `degree_days_larval` thresholds while
+eliminating the piecewise-linear cold-limit kink near `temp_base_degreedays` (-1.5 °C).
+"""
+@inline function arrhenius_degree_day_increment(
+    temp::Real,
+    dt::Real = 1.0;
+    params::IBMParameters = IBMParameters()
+)::Float64
+    phen = params.phenology
+    t_ref = phen.hatch_temp_ref
+    t_base = params.environment.temp_base_degreedays
+    ref_daily_dd = max(0.5, t_ref - t_base)
+    r = arrhenius_rate(
+        temp;
+        Ea_eV = phen.hatch_arrhenius_ea_ev,
+        T_ref_C = t_ref
+    )
+    return ref_daily_dd * r * Float64(dt)
+end
+
+"""
+    local_annual_mean_bottom_temperature(model, cx::Int, cy::Int) -> Float64
+
+Return the annual-mean benthic temperature (°C) at grid cell `(cx, cy)` used to
+parameterize embryonic brooding duration and seasonal hatch timing, aligned with
+`TethysDrift.sample_brood_hatch_times`.
+"""
+function local_annual_mean_bottom_temperature(model, cx::Int, cy::Int)::Float64
+    env = model.params.environment
+    sim = model.params.simulation
+    mprops = abmproperties(model)
+    if env.use_geodata &&
+       haskey(mprops, :monthly_bottom) &&
+       model.monthly_bottom !== nothing &&
+       haskey(mprops, :mean_bottom) &&
+       model.mean_bottom isa AbstractMatrix
+        return Float64(model.mean_bottom[cx, cy]) + Float64(env.temp_offset)
+    end
+    inst_temp = Float64(model.temperature_field[cx, cy])
+    if model.current_time > 0.0 && model.day_of_year_time == model.current_time
+        sin_factor = sin(
+            2.0 * π * (model.day_of_year - sim.temp_seasonal_phase_day) / sim.days_per_year
+        )
+        return inst_temp - Float64(env.temp_multiplier) * sin_factor
+    end
+    return inst_temp
+end
+
+"""
+    sample_seasonal_hatch_day(current_time, local_temp, phen, dpy, rng) -> Float64
+
+Schedule a brooded clutch's hatch timestamp using the Arrhenius-weighted truncated
+cumulative Normal hatch hazard over `[phen.hatch_window_start, phen.hatch_window_end]`
+(Jan 1 – Apr 30), preserving annual vs. biennial brooding in cold bottom water while
+synchronizing all clutch releases to the spring hatch season.
+"""
+function sample_seasonal_hatch_day(
+    current_time::Real,
+    local_temp::Real,
+    phen::PhenologyParams,
+    dpy::Real,
+    rng::AbstractRNG
+)::Float64
+    dpy_f = Float64(dpy)
+    dpy_f > 0.0 || throw(ArgumentError("days_per_year must be positive, got $dpy_f"))
+    phen.brood_duration_base > 0.0 || throw(
+        ArgumentError("brood_duration_base must be positive, got $(phen.brood_duration_base)")
+    )
+    d_start = Float64(phen.hatch_window_start)
+    d_end   = Float64(phen.hatch_window_end)
+    d_end > d_start || throw(
+        ArgumentError("hatch_window_end ($d_end) must exceed hatch_window_start ($d_start)")
+    )
+    sigma = Float64(phen.hatch_sd_days)
+    sigma > 0.0 || throw(
+        ArgumentError("hatch_sd_days must be positive, got $sigma")
+    )
+
+    rate = arrhenius_hatch_rate(
+        local_temp;
+        Ea_eV = phen.hatch_arrhenius_ea_ev,
+        T_ref_C = phen.hatch_temp_ref
+    )
+    tau_mat = phen.brood_duration_base / rate
+    # Smooth annual (1-yr) -> biennial (2-yr) transition below hatch_temp_ref (~3 °C):
+    # 0% biennial at T >= 3 °C, ~50% at 1.5 °C, ~100% at <= 0 °C.
+    p_biennial = clamp((tau_mat - dpy_f) / 100.0, 0.0, 1.0)
+    brood_years = (rand(rng) < p_biennial) ? 2 : 1
+
+    win_len = d_end - d_start
+    margin  = min(10.0, 0.2 * win_len)
+    mu_doy  = clamp(phen.hatch_peak_ref_doy / rate, d_start + margin, d_end - margin)
+    dist    = Normal(mu_doy, sigma)
+    cdf_lo  = cdf(dist, d_start)
+    cdf_hi  = cdf(dist, d_end)
+    u       = cdf_lo + rand(rng) * max(1e-12, cdf_hi - cdf_lo)
+    hatch_doy = clamp(quantile(dist, u), d_start, d_end)
+
+    current_year = floor(Int, Float64(current_time) / dpy_f)
+    return (current_year + brood_years) * dpy_f + hatch_doy
+end
+
 """
     perform_reproduction!(behavior::SpeciesBehavior, org::Organism, model)
 
@@ -818,95 +981,100 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
 
     if org.is_mature && org.sex === female
         # 1. Copulation & Clutch Extrusion
-        if is_mating_season && org.is_mating_ready && org.egg_count == 0
-            radius = model.params.phenology.mating_search_radius
-            nearby_males = filter(
-                m -> m.is_mature && m.sex === male,
-                collect(nearby_agents(org, model, radius))
-            )
-            if !isempty(nearby_males)
-                if model.params.toggles.use_spermatheca
-                    phen = model.params.phenology
-                    size_exponent = phen.mating_size_weight_exponent
-                    male_weights = [m.size^size_exponent for m in nearby_males]
-                    selected_male = sample_weighted(nearby_males, male_weights,
-                                                    abmrng(model))
-                    # Whether the male is legal is a fishery question, so it reads the
-                    # same `legal_size_male` the harvest gate uses rather than a copy
-                    # of it. A store that is not spent leaves the female able to
-                    # extrude further broods; the parity test below must not read that
-                    # count, because a female holding three stores is not thereby
-                    # multiparous.
-                    org.sperm_clutches = (selected_male.size >=
-                                          model.params.fishery.legal_size_male) ?
-                                         phen.sperm_stores_legal :
-                                         phen.sperm_stores_sublegal
-                    selected_male.energy_reserve = max(
-                        0.0,
-                        selected_male.energy_reserve - phen.mating_energy_cost
-                    )
-                end
+        just_hatched = (org.hatch_day > 0.0) &&
+                       (0.0 <= model.current_time - org.hatch_day <= 2.0 * model.dt)
+        if (is_mating_season || just_hatched) && org.is_mating_ready && org.egg_count == 0
+            phen = model.params.phenology
+            use_sperm = model.params.toggles.use_spermatheca
+            use_energy = model.params.toggles.use_energetics
+            need_mate = !use_sperm || (org.sperm_clutches <= 0)
+            mated_this_step = false
 
-                can_extrude = !model.params.toggles.use_spermatheca ||
-                              (org.sperm_clutches > 0)
-                if can_extrude
-                    if model.params.toggles.use_spermatheca
-                        org.sperm_clutches -= 1
+            if need_mate
+                radius = phen.mating_search_radius
+                nearby_males = filter(
+                    m -> m.is_mature && m.sex === male &&
+                         (!use_energy || m.energy_reserve >= phen.mating_energy_cost),
+                    collect(nearby_agents(org, model, radius))
+                )
+                if !isempty(nearby_males)
+                    mated_this_step = true
+                    if use_sperm
+                        size_exponent = phen.mating_size_weight_exponent
+                        male_weights = [m.size^size_exponent for m in nearby_males]
+                        selected_male = sample_weighted(
+                            nearby_males, male_weights, abmrng(model)
+                        )
+                        org.sperm_clutches = (
+                            selected_male.size >= model.params.fishery.legal_size_male
+                        ) ? phen.sperm_stores_legal : phen.sperm_stores_sublegal
+                        selected_male.energy_reserve = max(
+                            0.0,
+                            selected_male.energy_reserve - phen.mating_energy_cost
+                        )
                     end
-
-                    # Parity is determined from post-ecdysis shell age. Primiparous
-                    # females have molted into maturity recently (shell age below the
-                    # maximum primiparous threshold), whereas multiparous females have
-                    # maintained their carapace across subsequent reproductive cycles.
-                    local_shell_age = shell_age_years(org, model.params)
-                    egg_estimate = fecundity(
-                        org.behavior,
-                        org.size;
-                        is_primiparous =
-                            (local_shell_age <=
-                             model.params.species.primiparous_shell_age_max),
-                        fecundity_quantile = org.trait_fecundity_quantile,
-                        rng = abmrng(model)
-                    )
-                    cx = min(max(org.pos[1], 1), size(model.temperature_field, 1))
-                    cy = min(max(org.pos[2], 1), size(model.temperature_field, 2))
-                    local_temp = model.temperature_field[cx, cy]
-                    phen = model.params.phenology
-                    tau_incubation = phen.brood_duration_base *
-                                     (phen.brood_temperature_reference /
-                                      max(phen.brood_temperature_floor,
-                                          local_temp))^phen.brood_temperature_exponent
-                    incubation_noise = rand(abmrng(model),
-                                            Normal(0.0, phen.brood_duration_sd))
-
-                    org.egg_count = max(round(Int, egg_estimate),
-                                        model.params.phenology.minimum_clutch_size)
-                    org.hatch_day = model.current_time + tau_incubation + incubation_noise
-                    org.is_mating_ready = false
-
-                    org.mass = calculate_mass(org;
-                        include_eggs = true,
-                        rng = abmrng(model)
-                    )
-                    model.total_eggs_spawned += org.egg_count
-                    model.annual_eggs_spawned += org.egg_count
                 end
+            end
+
+            can_extrude = use_sperm ? (org.sperm_clutches > 0) : mated_this_step
+            if can_extrude
+                if use_sperm
+                    org.sperm_clutches -= 1
+                end
+
+                # Parity is determined from post-ecdysis shell age. Primiparous
+                # females have molted into maturity recently (shell age at or below
+                # the primiparous threshold), whereas multiparous females have
+                # maintained their carapace across subsequent reproductive cycles.
+                local_shell_age = shell_age_years(org, model.current_time, model.params)
+                egg_estimate = fecundity(
+                    org.behavior,
+                    org.size;
+                    is_primiparous = (
+                        local_shell_age <= model.params.species.primiparous_shell_age_max
+                    ),
+                    fecundity_quantile = org.trait_fecundity_quantile,
+                    rng = abmrng(model)
+                )
+                cx = min(max(org.pos[1], 1), size(model.temperature_field, 1))
+                cy = min(max(org.pos[2], 1), size(model.temperature_field, 2))
+                brood_temp = local_annual_mean_bottom_temperature(model, cx, cy)
+                dpy = model.params.simulation.days_per_year
+
+                org.egg_count = max(
+                    round(Int, egg_estimate), phen.minimum_clutch_size
+                )
+                org.hatch_day = sample_seasonal_hatch_day(
+                    model.current_time, brood_temp, phen, dpy, abmrng(model)
+                )
+                org.is_mating_ready = false
+
+                org.mass = calculate_mass(
+                    org; include_eggs = true, rng = abmrng(model), params = model.params
+                )
+                model.total_eggs_spawned += org.egg_count
+                model.annual_eggs_spawned += org.egg_count
             end
         end
 
         # 2. Clutch Release upon Hatching
         if org.egg_count > 0 && model.current_time >= org.hatch_day
             if haskey(abmproperties(model), :aggregate_populations)
-                # Hatching produces the first *cohort* stage, which is one past the
-                # egg. Stage 0 is the brooded egg — carried by the female, not a
-                # cohort — so a clutch that hatches at stage 0 put eggs and larvae
-                # in the same bin, and the pelagic stages below were offset by one.
+                # Hatching produces the first cohort stage (zoea 1), one past
+                # the brooded egg stage 0. Initialize with zoea 1 carapace size
+                # and allometric wet mass rather than egg dimensions.
+                imm_sizes = org.behavior.params.size_lb_immature_sizes
+                z1_size = isempty(imm_sizes) ?
+                    Float64(model.params.organism.egg_size_mm) : Float64(imm_sizes[1])
+                z1_mass = Float64(
+                    calculate_mass(org.behavior, z1_size, :undifferentiated; mat = 0)
+                )
                 new_group = AggregateGroup(
                     id = model.aggregate_populations.next_group_id,
                     stage = FIRST_COHORT_STAGE,
                     abundance = Float64(org.egg_count),
-                    size = model.params.organism.egg_size_mm,
-                    mass = model.params.organism.egg_mass_g,
+                    size = z1_size,
+                    mass = z1_mass,
                     age_days = 0.0,
                     degree_days = 0.0,
                     last_growth_time = model.current_time,
@@ -915,7 +1083,6 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
                 model.aggregate_populations.next_group_id += 1
                 push!(model.aggregate_populations.groups, new_group)
             end
-            # Record the clutch for the per-clutch stock-recruitment path (M13).
             if haskey(abmproperties(model), :clutch_recruitment_records)
                 push!(abmproperties(model)[:clutch_recruitment_records], (
                     hatch_time = Float64(org.hatch_day),
@@ -923,13 +1090,15 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
                     mother_mass = Float64(org.mass),
                     egg_count = Int(org.egg_count),
                     recruits_settled = Int(org.egg_count),
-                    density_feedback = 1.0
+                    density_feedback = Float64(model.density_feedback)
                 ))
             end
 
             org.egg_count = 0
             org.is_mating_ready = true
-            org.mass = calculate_mass(org; include_eggs = false, rng = abmrng(model))
+            org.mass = calculate_mass(
+                org; include_eggs = false, rng = abmrng(model), params = model.params
+            )
         end
     end
     return nothing

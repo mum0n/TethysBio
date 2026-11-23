@@ -89,36 +89,41 @@ end
 """
     DEFAULT_STAGE_DISTRIBUTION
 
-Standard 20-stage baseline abundance distribution for *Chionoecetes opilio*:
+Standard 20-stage baseline abundance distribution indexed by biological stage
+(0 through 19):
 Stages 0–3: Brooded eggs and pelagic larvae (aggregate cohorts).
-Stages 4–8: Early benthic juveniles (aggregate cohorts).
-Stages 9–14: Male benthic and terminal instars.
-Stages 15–19: Female benthic and terminal instars.
+Stages 4–11: Benthic juveniles (aggregate cohorts below `juvenile_max_stage`).
+Stages 12–19: Individuated benthic and terminal instars.
 """
 const DEFAULT_STAGE_DISTRIBUTION = Float64[
     300.0, 150.0, 120.0, 100.0,
     80.0,  70.0,  60.0,  50.0,  45.0,
-    40.0,  35.0,  30.0,  25.0,  20.0,  15.0,
-    40.0,  35.0,  30.0,  25.0,  20.0
+    40.0,  35.0,  30.0,
+    25.0,  20.0,  15.0,  12.0,  10.0,  8.0,  6.0,  4.0
 ]
 
 """
-    map_stage_distribution_to_cohorts(stg_vals; juvenile_max_stage = 12)
+    map_stage_distribution_to_cohorts(stg_vals; juvenile_max_stage = 12,
+                                      max_stage_female = 16)
 
-Partition a 20-stage abundance vector into sex-specific adult cohort vectors
-and the unindividuated juvenile aggregate cohort vector.
+Partition a biological-stage abundance vector (0-indexed stages `0:(n-1)`) into
+sex-specific adult cohort vectors and the unindividuated juvenile aggregate
+cohort vector.
 
 # Arguments
-- `stg_vals::AbstractVector{<:Real}`: 20-stage abundance counts.
+- `stg_vals::AbstractVector{<:Real}`: Abundance counts ordered by biological stage.
 - `juvenile_max_stage::Int`: Stage boundary separating aggregate cohorts from
   individuated agents.
+- `max_stage_female::Int`: Upper biological stage index populated for female
+  individuated cohorts.
 
 # Returns
 NamedTuple `(aggregate, male, female)` containing the allocated cohort arrays.
 """
 function map_stage_distribution_to_cohorts(
     stg_vals::AbstractVector{<:Real};
-    juvenile_max_stage::Int = 12
+    juvenile_max_stage::Int = 12,
+    max_stage_female::Int = 16
 )
     n = length(stg_vals)
     male_cohort = zeros(Float64, n)
@@ -127,7 +132,7 @@ function map_stage_distribution_to_cohorts(
     for stg in 0:(n - 1)
         if stg >= juvenile_max_stage
             male_cohort[stg + 1] = Float64(stg_vals[stg + 1])
-            if stg <= 16
+            if stg <= max_stage_female
                 female_cohort[stg + 1] = Float64(stg_vals[stg + 1])
             end
         end
@@ -161,22 +166,41 @@ function aoi_bottom_temperature(depth::Real, lat::Real)::Float64
 end
 
 """
-    aoi_habitat_suitability(temp::Real, depth::Real; mult = 1.0, offset = 0.0) -> Float64
+    aoi_habitat_suitability(
+        temp::Real,
+        depth::Real;
+        mult = 1.0,
+        offset = 0.0,
+        temp_pref_min = -1.5,
+        temp_pref_opt = 5.0,
+        temp_pref_max = 10.0,
+        depth_opt = 200.0,
+        depth_sigma = 100.0
+    ) -> Float64
 
 Evaluate realized Habitat Suitability Index (HSI) modulated by user steering
-multipliers and offsets.
+multipliers, offsets, thermal envelope bounds, and bathymetric preference.
 """
 function aoi_habitat_suitability(
     temp::Real,
     depth::Real;
     mult::Real = 1.0,
-    offset::Real = 0.0
+    offset::Real = 0.0,
+    temp_pref_min::Real = -1.5,
+    temp_pref_opt::Real = 5.0,
+    temp_pref_max::Real = 10.0,
+    depth_opt::Real = 200.0,
+    depth_sigma::Real = 100.0
 )::Float64
-    # Optimum thermal window for snow crab is 0 to 4 °C
-    t_opt = exp(-0.5 * ((Float64(temp) - 2.0) / 2.2)^2)
-    # Optimum depth window is 60 to 280 m
-    z_opt = exp(-0.5 * ((Float64(depth) - 150.0) / 75.0)^2)
-    raw_hsi = t_opt * z_opt
+    raw_hsi = parentmodule(@__MODULE__).calculate_habitat_suitability(
+        temp,
+        depth;
+        temp_pref_min = temp_pref_min,
+        temp_half = temp_pref_opt,
+        temp_zero_threshold = temp_pref_max,
+        depth_opt = depth_opt,
+        depth_sigma = depth_sigma
+    )
     realized = raw_hsi * Float64(mult) + Float64(offset)
     if realized < 0.0
         return 0.0
@@ -220,7 +244,17 @@ end
 Resolve a path relative to TethysBio's package-local `data` directory.
 """
 function lakehouse_tethysbio_path(subpaths...)::String
-    return tethysbio_data_path(subpaths...)
+    root = normpath(joinpath(@__DIR__, "..", "data"))
+    return isempty(subpaths) ? root : joinpath(root, subpaths...)
+end
+
+function _section_to_dict(section)::Dict{String, Any}
+    if section isa AbstractDict
+        return Dict{String, Any}(string(k) => v for (k, v) in pairs(section))
+    end
+    return Dict{String, Any}(
+        string(f) => getfield(section, f) for f in fieldnames(typeof(section))
+    )
 end
 
 """
@@ -230,6 +264,7 @@ end
                          stage_distribution = nothing)
 
 Serialize an active in-memory simulation scenario into a reproducible TOML file.
+Supports both dictionary sections and typed parameter structs.
 """
 function export_scenario_toml(
     path::AbstractString,
@@ -248,11 +283,11 @@ function export_scenario_toml(
     )
 
     # Ingest baseline sections
-    for sec in ["environment", "simulation", "fishery", "toggles", "organism"]
+    for sec in ["environment", "simulation", "fishery", "toggles", "organism", "species"]
         if haskey(cfg, sec)
-            out[sec] = copy(cfg[sec])
+            out[sec] = _section_to_dict(cfg[sec])
         elseif haskey(cfg, Symbol(sec))
-            out[sec] = copy(cfg[Symbol(sec)])
+            out[sec] = _section_to_dict(cfg[Symbol(sec)])
         end
     end
 

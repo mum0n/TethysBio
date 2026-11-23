@@ -158,7 +158,8 @@ function parse_orchestrator_cli(args::Vector{String})
             return (k, v, idx)
         elseif startswith(tok, '-')
             k = lstrip(tok, '-')
-            if idx < length(args) && !startswith(args[idx + 1], '-')
+            if idx < length(args) &&
+               (!startswith(args[idx + 1], '-') || tryparse(Float64, args[idx + 1]) !== nothing)
                 return (k, args[idx + 1], idx + 1)
             else
                 return (k, "true", idx)

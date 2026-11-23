@@ -150,7 +150,7 @@ function main()
         mkpath(config[:output_dir])
         fig_path = joinpath(config[:output_dir], "macro_population_dynamics.png")
         p = plot_population_dynamics_fits(macro_fits)
-        savefig(p, fig_path)
+        save(fig_path, p)
         println(" Diagnostic 4-panel figure saved to: $(fig_path)")
     end
 
@@ -171,7 +171,7 @@ function main()
             if config[:plot]
                 retro_fig_path = joinpath(config[:output_dir], "macro_retrospective.png")
                 p_retro = plot_retrospective_analysis(retro_res)
-                savefig(p_retro, retro_fig_path)
+                save(retro_fig_path, p_retro)
                 println(" Retrospective 4-panel diagnostic figure saved to: $(retro_fig_path)")
             end
         catch err
@@ -194,7 +194,7 @@ function main()
                 mkpath(config[:output_dir])
                 stages_fig_path = joinpath(config[:output_dir], "stage_specific_dynamics.png")
                 p_stages = plot_stage_specific_dynamics(leslie_fit)
-                savefig(p_stages, stages_fig_path)
+                save(stages_fig_path, p_stages)
                 println(" Stage-specific 4-panel diagnostic figure saved to: $(stages_fig_path)")
             end
 
@@ -207,7 +207,7 @@ function main()
             if config[:plot]
                 comp_fig_path = joinpath(config[:output_dir], "fishable_macro_comparison.png")
                 p_comp = plot_macro_model_comparison(macro_comp)
-                savefig(p_comp, comp_fig_path)
+                save(comp_fig_path, p_comp)
                 println(" Comparative 4-panel diagnostic figure saved to: $(comp_fig_path)")
             end
         catch err

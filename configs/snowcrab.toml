@@ -110,7 +110,6 @@ use_geodata           = true      # Use locally stored environmental fields in T
 domain_lon            = [-65.0, -63.0] # Longitudinal bounds [min_lon, max_lon]
 domain_lat            = [43.0, 45.0]   # Latitudinal bounds [min_lat, max_lat]
 time_range            = ["1993-01-01", "1993-12-31"] # Simulation temporal window
-pelagic_depth         = 15.0       # Mean water column depth for planktonic stages (m)
 temperature_source    = "woa23"    # Hydrographic provider (woa23, glorys12v1)
 temperature_month     = 0         # Climatological month (0 = annual)
 bathymetry_source     = "nwa_bathymetry" # Bathymetric dataset (nwa_bathymetry, etopo2022, erddap)  # >>> snow crab override
@@ -135,6 +134,7 @@ food_replenishment_rate         = 0.1     # Base daily replenishment increment p
 benthic_carrying_capacity_density = 6000.0 # Carrying capacity density (individuals / km^2) for instars >= 8
 benthic_carrying_capacity       = 6000.0  # Carrying capacity for instars >= 8 (derived from density * area_km^2)
 benthic_carrying_capacity_exponent = 2.0  # Exponent in 1 + (N / K)^exponent
+local_crowding_box_size = 0               # Local crowding box width B in grid cells (0 = auto 1/5 * grid)
 half_saturation_food            = 2.0     # Half-saturation constant for intake
 assimilation_efficiency         = 0.75    # Food to energy conversion efficiency
 habitat_quality_mean            = 0.5     # Mean habitat quality on [0, 1]
@@ -148,6 +148,12 @@ habitat_multiplier              = 1.0     # Suitability amplitude/noise multipli
 # `metabolic_optimal_*` values in [organism], which set the energetic cost curve.
 habitat_temperature_optimum = 2.5    # Preferred temperature for movement (deg C)
 habitat_temperature_sigma   = 1.5    # Width of the thermal preference (deg C)
+temp_pref_min               = -1.5   # Lower preferred thermal envelope bound (deg C)
+temp_pref_opt               = 5.0    # Preferred thermal envelope inflection (deg C)
+temp_pref_max               = 10.0   # Upper thermal envelope cutoff (deg C)
+depth_opt                   = 200.0  # Optimal bathymetric depth (m)
+depth_sigma                 = 100.0  # Bathymetric depth suitability dispersion (m)
+max_move_m_per_year         = 7300.0 # Maximum annual movement distance (m/yr)
 # Weight of food density relative to the thermal term. Zero makes dispersal
 # purely thermal.
 habitat_food_weight          = 0.5
@@ -198,10 +204,9 @@ adult_size_threshold         = 68.0
 # Excluded at the ends because maturity rejects a quantile of 0 or 1 as degenerate.
 trait_quantile_min     = 0.01    # Lower bound of the trait quantile draw
 trait_quantile_max     = 0.99    # Upper bound of the trait quantile draw
-metabolic_rate_base             = 0.01   # Basal metabolic coefficient
+metabolic_rate_base             = 0.01   # Basal metabolic coefficient at hatch_temp_ref
 intake_rate_base                = 0.05   # Saturation ingestion coefficient
 metabolic_mass_exponent         = 0.75   # Mass exponent on metabolic rate
-metabolic_temperature_coefficient = 0.08 # Temperature sensitivity of metabolism
 metabolic_optimal_temperature   = 3.0    # Temperature of peak scope
 metabolic_optimal_sigma         = 2.5    # Width of the scope-for-growth curve
 specific_dynamic_action         = 0.15   # Respiration / assimilation scaling
@@ -216,11 +221,7 @@ initial_energy               = 10.0      # Energy reserve at settlement
 # --- Stage size sampling ---
 stage_size_sample_a          = 2.5       # Log-normal size-sample shape
 stage_size_sample_b          = 2.5       # Log-normal size-sample scale
-# --- Shell age inference ---
-# Shell age is inferred as
-#   (age_days - offset * (stage - first)) / days_per_year
-shell_age_stage_offset      = 180.0      # Days of offset per stage beyond first
-shell_age_first_stage       = 6          # Stage at which the inference starts
+# --- Shell condition ---
 shell_condition_days        = [30.0, 365.0, 730.0, 1277.5]  # Condition checkpoints
 # --- Eggs ---
 egg_mass_g                  = 7.0e-5     # Mass per egg (g)
@@ -292,7 +293,7 @@ fecundity_multiparous_err       = 0.145       # Multiparous residual SD
 fecundity_intercept_sd          = 0.05        # SD of the intercept estimate
 # --- Fecundity (St. Mary form) ---
 fecundity_stmarie_exponent    = 2.725    # St. Mary power-law exponent
-fecundity_stmarie_coefficient = 0.7311   # St. Mary power-law coefficient
+fecundity_stmarie_coefficient = -0.7311  # St. Mary power-law coefficient
 # --- Fecundity senescence ---
 fecundity_senescence_threshold = 3.0    # Shell age at which decline starts (y)
 fecundity_senescence_floor     = 0.6    # Multiplier floor
@@ -365,17 +366,17 @@ size_lb_male_anchor_stage    = 4.0       # Stage at which the fit is anchored
 size_lb_female_intercept     = 1.930054
 size_lb_female_decay         = 0.308476
 size_lb_female_anchor_stage  = 5.0
-benthic_anchor_stage         = 5.0       # First stage with sex-specific bounds
+benthic_anchor_stage         = 4.0       # First stage with sex-specific bounds
 # --- Fishery selectivity (logistic in size) ---
 # The 50% retention size coincides with the legal size, so the fishery and the
 # regulation are consistent by construction.
 selectivity_s50       = 95.0   # Size at 50% retention (mm)
 selectivity_s50_sigma = 5.0    # Retention bandwidth (mm)
 # --- Wet-mass allometry, mass = alpha * size^beta (g) ---
-mass_alpha_male_immature   = 0.0002665
-mass_beta_male_immature    = 3.098
-mass_alpha_male_mature     = 0.000183
-mass_beta_male_mature      = 3.16
+mass_alpha_male_immature   = 0.000183
+mass_beta_male_immature    = 3.16
+mass_alpha_male_mature     = 0.0002665
+mass_beta_male_mature      = 3.098
 mass_alpha_female_immature = 0.000344
 mass_beta_female_immature  = 2.98
 mass_alpha_female_mature   = 0.00045
@@ -421,13 +422,13 @@ sperm_stores_sublegal         = 2
 # single large mass rather than individual sperm, so a female very near the size
 # of maturity would otherwise carry an implausibly small clutch.
 minimum_clutch_size           = 1000
-brood_duration_base          = 365.0   # Brood duration at the reference temperature
-brood_temperature_reference  = 5.0     # Reference temperature for the duration
-brood_temperature_exponent   = 0.3     # Duration scales as (T_ref / T)^exponent
-# Lower bound on the temperature used in the incubation scaling, so a cell at or
-# below freezing cannot make the brood duration diverge.
-brood_temperature_floor      = 1.0
-brood_duration_sd            = 5.0     # Between-female SD of brood duration
+brood_duration_base          = 365.0   # Base brood duration at hatch_temp_ref (days)
+hatch_window_start           = 1.0     # First day of spring hatch window (Jan 1)
+hatch_window_end             = 120.0   # Last day of spring hatch window (Apr 30)
+hatch_peak_ref_doy           = 60.0    # Modal hatch DOY at hatch_temp_ref (Mar 1)
+hatch_sd_days                = 20.0    # Seasonal spread within Jan-Apr hatch window (days)
+hatch_arrhenius_ea_ev        = 0.55    # Embryonic Arrhenius activation energy (eV; Q10 ≈ 2.34)
+hatch_temp_ref               = 3.0     # Reference bottom temperature for hatching (°C)
 molt_season_min_stage        = 13      # Youngest stage that can molt
 molt_thermal_onset           = 10.0    # Temperature at which molting is possible
 molt_thermal_bandwidth       = 3.0     # Width of the thermal molt window
@@ -454,11 +455,6 @@ rate_senescence    = 0.05  # Senescence mortality
 rate_cannibalism   = 0.05  # Cannibalism mortality
 # --- Baseline hazard modifiers ---
 baseline_trait_sigma       = 0.25  # Between-individual baseline SD
-rate_handling    = 0.05  # Handling mortality on first capture (annual)
-# Days from the start of the run during which handling mortality is in force.
-# After this the term is zero: it is a bounded episode, not a permanent
-# property of the fishery, so a long run does not accumulate handling deaths.
-handling_mortality_days = 365.0
 # --- Predation ---
 predation_size_reference = 5.0   # Size at which predation risk is reference
 predation_size_decay     = 0.03  # Risk decay per mm above the reference
@@ -514,6 +510,7 @@ legal_size_male           = 95.0
 # species trait, and picking one would silently change every stock-recruitment
 # result the model produces. Set it to the rate your scenario implies.
 fishing_probability_daily = 0.0    # Daily probability a legal male is caught
+fishing_harvest_rate_annual = 0.0  # Target finite annual harvest rate (0-0.99); overrides daily probability when > 0
 fishing_season_start      = 90.0   # First day of the fishing season
 no_take_proportion        = 0.0    # Fraction of grid columns (leftmost) in the no-take zone
 fishing_season_end        = 150.0  # Last day of the fishing season

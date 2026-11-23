@@ -185,6 +185,7 @@ function rebuild_model!(state::DashboardState)
     state.config[:n_agents] = n_ag
     state.config[:use_geodata] = get(state.config, :use_geodata, true)
     state.model = TETHYSBIO.initialize_model(state.config; n_agents = n_ag)
+    Agents.abmproperties(state.model)[:exclusion_boxes] = copy(state.exclusion_boxes)
     state.agent_data, state.model_data = TETHYSBIO.run_simulation(state.model, 0)
     state.annual_data = TETHYSBIO.extract_annual_production(state.agent_data, state.model_data)
     state.current_day = 0
@@ -195,8 +196,23 @@ end
 function update_live_parameters!(state::DashboardState, overrides::Dict{Symbol, Any})
     isempty(overrides) && return
     params = Agents.abmproperties(state.model)[:params]
-    Agents.abmproperties(state.model)[:params] =
-        TETHYSBIO.reconstruct_params(params; overrides...)
+    new_params = TETHYSBIO.reconstruct_params(params; overrides...)
+    Agents.abmproperties(state.model)[:params] = new_params
+    if any(k -> k in (:temp_pref_min, :temp_pref_opt, :temp_pref_max, :depth_opt, :depth_sigma), keys(overrides))
+        env = new_params.environment
+        nx, ny = size(state.model.habitat_quality_field)
+        for j in 1:ny, i in 1:nx
+            state.model.habitat_quality_field[i, j] = TETHYSBIO.calculate_habitat_suitability(
+                state.model.temperature_field[i, j],
+                state.model.depth_field[i, j];
+                temp_pref_min = env.temp_pref_min,
+                temp_half = env.temp_pref_opt,
+                temp_zero_threshold = env.temp_pref_max,
+                depth_opt = env.depth_opt,
+                depth_sigma = env.depth_sigma
+            )
+        end
+    end
 end
 
 function update_control_values!(state::DashboardState, values)
@@ -219,12 +235,8 @@ function update_control_values!(state::DashboardState, values)
         elseif key in (:sim_status, :current_day, :tick, :update_interval, :sim_years)
             continue
         else
-            canonical_key = key === :temp_base ? :temp_offset :
-                (key === :temp_amplitude ? :temp_multiplier :
-                (key === :food || key === :food_multiplier ? :food_availability :
-                (key === :carrying_capacity || key === :k_density || key === :carrying_density ? :benthic_carrying_capacity_density :
-                (key === :fishing_rate ? :fishing_probability_daily :
-                (key === :legal_size ? :legal_size_male : key)))))
+            canonical_key = key === :fishing_rate ? :fishing_harvest_rate_annual :
+                (key === :legal_size ? :legal_size_male : key)
             canonical_key in known_keys || continue
             declared_type = TETHYSBIO.config_field_type(canonical_key)
             declared_type === nothing && continue
@@ -352,22 +364,64 @@ const DASHBOARD_PANELS = (
     (:temp_cycle, "Seasonal Bottom Temperature Climatology")
 )
 
+const DASHBOARD_PANEL_TOOLTIPS = Dict{Symbol, String}(
+    :spatial => "Spatial Lattice & Axes Guide — X/Y Axes: 2D grid coordinates [1, G] in cells (1:1 isometric scale, physical width = unit_meters). Overlays 7 Lagrangian organism classes onto the selected Eulerian habitat layer (Depth, Bottom Temperature, or HSI). Assumptions: closed reflective boundaries; 9-point Moore softmax habitat taxis with C⁰-bilinear B×B crowding escape and 8-direction probes from inhospitable cells.",
+    :environment => "Environmental Distributions & Axes Guide — 24-bin spatial histograms across all sampled grid cells (Y-Axis: cell count; X-Axis: linear physical/index units). Left: Seabed Depth (m, marine habitat ≥ 20 m, peak suitability ≥ depth_opt); Center: Bottom Temperature (°C, fixed annual climatological bounds; drives Arrhenius metabolism, degree-days, and thermal stress); Right: Habitat Suitability Index HSI = S_T(T) × S_z(z) ∈ [0, 1].",
+    :abundance => "Abundance Trajectories & Axes Guide — X-Axis: Elapsed Simulation Time (days, linear scale); Y-Axis: log10(count) (base-10 logarithm of live headcount, log10(max(1, N))). Tracks Total Living benthic crabs, Mature Females (spawning stock), Mature Males, and fishable Legal Males (CW ≥ 95 mm).",
+    :stages => "Stage Distribution & Axes Guide — X-Axis: 20 discrete ontogenetic stages (Stage 0 brooded egg, Stages 1–3 pelagic zoea I/II & megalopa, Stages 4–19 benthic instars j1–j16); Y-Axis: log10(count) of living organisms by sex. Assumptions: females reach terminal maturity by Stage 16 (L∞ = 95 mm); males continue molting up to Stage 19 (L∞ = 160 mm).",
+    :size => "Size Frequency KDE & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale [0, 165]) with dashed red legal size threshold (95 mm); Y-Axis: Population-weighted Gaussian Kernel Density (normalized by total living benthic crabs so the integral of each curve equals that demographic group's fraction of the benthic stock).",
+    :ogive => "Maturity Ogives & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale [20, 160]); Y-Axis: Probability [0, 1] of terminal morphometric maturity P(Mature | CW, T) or commercial trap retention S(CW). Solid curves show theoretical log-logistic ogives (Male L50 = 91.8 mm, Female L50 = 51.6 mm at T_ref = 4 °C, shifting -2 mm/°C); markers show empirical binned maturity proportions from live agents; dashed curve shows logistic trap selectivity (S50 = 95 mm, σ = 5 mm).",
+    :macro => "Macro-Model Fits & Axes Guide — X-Axis: Simulation Year (linear annual scale); Y-Axis: Fishable Legal Male Biomass B_t and Catch C_t (kg, linear scale). Compares individual-based legal male biomass against fitted discrete-time Schaefer surplus production B_{t+1} = B_t + r·B_t(1 − B_t/K) − C_t and Deriso-Schnute Delay-Difference B_{t+1} = s(B_t − C_t) + R_{t+1} trajectories.",
+    :recruitment => "Stock-Recruitment & Axes Guide — X-Axis: log10(Male Egg Production) in spawning year t (0.5 × annual extruded eggs); Y-Axis: log10(Males at Recruitment Stage) in year t+1. Fits Ricker R = α·S·exp(-β·S) (overcompensatory cannibalism/crowding) and Beverton-Holt R = α·S/(1 + β·S) (asymptotic nursery habitat ceiling).",
+    :temp_cycle => "Climatology & Axes Guide — X-Axis: Day of Year (linear calendar scale 1–365, Jan–Dec); Y-Axis: Bottom Temperature (°C, linear scale [-1, 7] °C). Models the annual benthic thermal cycle T(d) = T_mean(z, lat) + A(z)·sin(2π(d − 80)/365) with depth-attenuated seasonal amplitude A(z) and teal 0–4 °C stenothermal preference band."
+)
+
 function dashboard_panel(name::Symbol, title::String, image)
     img_style = if name === :temp_cycle
         "display: block; width: 100%; height: auto; aspect-ratio: 5 / 4; object-fit: contain; background: white;"
     else
         "display: block; width: 100%; height: auto; background: white;"
     end
+    tip = get(DASHBOARD_PANEL_TOOLTIPS, name, title)
     return Bonito.DOM.section(
-        Bonito.DOM.h2(title, style = "font-size: 15px; margin: 0 0 8px; color: #0f172a;"),
+        Bonito.DOM.h2(
+            "$(title) ⓘ",
+            title = tip,
+            style = "font-size: 15px; margin: 0 0 8px; color: #0f172a; cursor: help;"
+        ),
         Bonito.DOM.img(
             src = image,
             alt = title,
+            title = tip,
             style = img_style
         ),
         style = "min-width: 0; overflow: hidden; border: 1px solid #cbd5e1; " *
                 "border-radius: 8px; padding: 10px; background: white;"
     )
+end
+
+const _SIM_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+"""
+    format_sim_date(day::Real) -> String
+
+Format a simulation day count as `Year-Month-Day` starting at Year 0 (`0-01-01`).
+"""
+function format_sim_date(day::Real)
+    d = max(0, floor(Int, Float64(day)))
+    yr = div(d, 365)
+    rem = mod(d, 365)
+    mo = 1
+    for m in 1:12
+        md = _SIM_MONTH_DAYS[m]
+        if rem < md
+            mo = m
+            break
+        end
+        rem -= md
+    end
+    dom = rem + 1
+    return "$(yr)-$(lpad(mo, 2, '0'))-$(lpad(dom, 2, '0'))"
 end
 
 function apply_browser_message!(state::DashboardState, message, status, images)
@@ -386,14 +440,18 @@ function apply_browser_message!(state::DashboardState, message, status, images)
                 images[name][] = updated[name]
             end
         elseif kind == "exclusion_zone"
-            xmin = Float64(get(value, "xmin", 0.0))
-            xmax = Float64(get(value, "xmax", 0.0))
-            ymin = Float64(get(value, "ymin", 0.0))
-            ymax = Float64(get(value, "ymax", 0.0))
-            active = Bool(get(value, "active", true))
-            clear_all = Bool(get(value, "clear", false)) || !active || (xmin == 0.0 && xmax == 0.0)
+            src_dict = isempty(value) ? message : value
+            xmin = Float64(get(src_dict, "xmin", 0.0))
+            xmax = Float64(get(src_dict, "xmax", 0.0))
+            ymin = Float64(get(src_dict, "ymin", 0.0))
+            ymax = Float64(get(src_dict, "ymax", 0.0))
+            active = Bool(get(src_dict, "active", true))
+            clear_all = Bool(get(src_dict, "clear", false)) ||
+                !active || (xmin == 0.0 && xmax == 0.0)
             if clear_all
                 empty!(state.exclusion_boxes)
+                Agents.abmproperties(state.model)[:exclusion_boxes] =
+                    copy(state.exclusion_boxes)
                 status[] = "Exclusion area cleared."
             else
                 box = TETHYSBIO.ExclusionBox(
@@ -406,6 +464,8 @@ function apply_browser_message!(state::DashboardState, message, status, images)
                     active = true
                 )
                 state.exclusion_boxes = [box]
+                Agents.abmproperties(state.model)[:exclusion_boxes] =
+                    copy(state.exclusion_boxes)
                 status[] = "Exclusion area set: X [$(round(Int, box.xmin))–$(round(Int, box.xmax))], Y [$(round(Int, box.ymin))–$(round(Int, box.ymax))]"
             end
             updated = render_dashboard_images(state)
@@ -436,26 +496,30 @@ function apply_browser_message!(state::DashboardState, message, status, images)
             for (name, _) in DASHBOARD_PANELS
                 images[name][] = updated[name]
             end
-            status[] = "Simulation $(status_text) — day $(day) of $(state.horizon_days)"
+            status[] = "Simulation $(status_text) — day $(day) of $(state.horizon_days) ($(format_sim_date(day)))"
         end
     end
 end
 
 function dashboard_spatial_interactive_panel(image_obs)
+    spatial_tip = get(DASHBOARD_PANEL_TOOLTIPS, :spatial, "Spatial Habitat & Organism Distribution")
     return Bonito.DOM.div(
         Bonito.DOM.div(
             Bonito.DOM.div(
-                Bonito.DOM.span("Spatial Habitat & Organism Distribution",
-                    style = "font-weight: 700; font-size: 13px; color: #1e293b;"),
+                Bonito.DOM.span("Spatial Habitat & Organism Distribution ⓘ",
+                    title = spatial_tip,
+                    style = "font-weight: 700; font-size: 13px; color: #1e293b; cursor: help;"),
                 Bonito.DOM.span("Drag mouse to set Exclusion Area",
                     id = "spatial-drag-hint",
-                    style = "font-size: 11px; color: #64748b; font-style: italic;"),
+                    title = "Click and drag a rectangle on the spatial grid to define a dynamic no-take Marine Protected Area (MPA) where commercial harvest is excluded.",
+                    style = "font-size: 11px; color: #64748b; font-style: italic; cursor: help;"),
                 style = "display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;"
             ),
             Bonito.DOM.div(
                 Bonito.DOM.img(
                     src = image_obs,
                     id = "spatial-plot-img",
+                    title = spatial_tip,
                     style = "width: 100%; height: auto; display: block; user-select: none; pointer-events: none;"
                 ),
                 Bonito.DOM.div(
@@ -463,17 +527,20 @@ function dashboard_spatial_interactive_panel(image_obs)
                     style = "position: absolute; border: 2px dashed #f59e0b; background: rgba(245, 158, 11, 0.28); display: none; pointer-events: none; border-radius: 2px;"
                 ),
                 id = "spatial-interactive-container",
+                title = spatial_tip,
                 style = "position: relative; cursor: crosshair; overflow: hidden; border-radius: 6px; border: 1px solid #cbd5e1; background: white; width: 100%;"
             ),
             Bonito.DOM.div(
                 Bonito.DOM.div(
                     Bonito.DOM.span("Exclusion: ", style = "font-weight: 600; color: #334155;"),
                     Bonito.DOM.span("None", id = "exclusion-summary-text", style = "color: #64748b; font-family: monospace;"),
-                    style = "font-size: 11px;"
+                    title = "Active rectangular Marine Protected Area (MPA) grid bounds where commercial fishing mortality is set to zero.",
+                    style = "font-size: 11px; cursor: help;"
                 ),
                 Bonito.DOM.div(
-                    Bonito.DOM.button("Clear MPA", type = "button", id = "btn-clear-mpa",
+                    Bonito.DOM.button("Clear exclusion zone", type = "button", id = "btn-clear-mpa",
                         onclick = "clearExclusionArea()",
+                        title = "Remove all active no-take MPA exclusion zones and restore fishing across the full domain.",
                         style = "background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; color: #475569;"),
                     style = "display: flex; gap: 6px;"
                 ),
@@ -491,7 +558,7 @@ function dashboard_app(config::AbstractDict)
     initial_images = render_dashboard_images(state)
 
     return Bonito.App(title = "TethysBio Interactive Dashboard") do session
-        status = Bonito.Observable("Ready — day 0 of $(state.horizon_days)")
+        status = Bonito.Observable("Ready — day 0 of $(state.horizon_days) ($(format_sim_date(0)))")
         images = Dict(
             name => Bonito.Observable(initial_images[name])
             for (name, _) in DASHBOARD_PANELS
@@ -548,13 +615,16 @@ function dashboard_app(config::AbstractDict)
         tab2_panels = [
             Bonito.DOM.div(
                 dashboard_spatial_interactive_panel(images[:spatial]),
-                controls_tab2,
                 style = "display: flex; flex-direction: column; gap: 14px; min-width: 0;"
             ),
             Bonito.DOM.div(
                 dashboard_panel(:abundance, "Population Abundance Trajectories", images[:abundance]),
                 dashboard_panel(:environment, "Environmental Distributions", images[:environment]),
                 style = "display: flex; flex-direction: column; gap: 16px; min-width: 0;"
+            ),
+            Bonito.DOM.div(
+                controls_tab2,
+                style = "grid-column: 1 / -1; min-width: 0; width: 100%;"
             )
         ]
 
@@ -572,12 +642,16 @@ function dashboard_app(config::AbstractDict)
         transport_controls = Bonito.DOM.div(
             Bonito.DOM.div(
                 Bonito.DOM.button("▶ Start", type = "button", onclick = "sendTransportCmd('start')",
+                    title = "Start continuous asynchronous simulation stepping in chunks of Step (d) days up to the configured Duration (y) horizon.",
                     style = "background: #16a34a; color: white; border: none; border-radius: 5px; padding: 6px 12px; font-weight: 600; font-size: 12px; cursor: pointer;"),
                 Bonito.DOM.button("▶❚ Step", type = "button", onclick = "sendTransportCmd('step')",
+                    title = "Advance the simulation synchronously by one Step (d) interval (evaluating daily energetics, Arrhenius degree-days, molting, mortality, taxis, and harvest).",
                     style = "background: #0284c7; color: white; border: none; border-radius: 5px; padding: 6px 12px; font-weight: 600; font-size: 12px; cursor: pointer;"),
                 Bonito.DOM.button("⏸ Pause", type = "button", onclick = "sendTransportCmd('pause')",
+                    title = "Pause continuous simulation stepping while preserving current agent states and history.",
                     style = "background: #d97706; color: white; border: none; border-radius: 5px; padding: 6px 12px; font-weight: 600; font-size: 12px; cursor: pointer;"),
                 Bonito.DOM.button("⏹ Stop / Reset", type = "button", onclick = "sendTransportCmd('stop')",
+                    title = "Stop and re-seed the simulation back to Day 0 (0-01-01) using the current spatial habitat and parameter settings.",
                     style = "background: #dc2626; color: white; border: none; border-radius: 5px; padding: 6px 12px; font-weight: 600; font-size: 12px; cursor: pointer;"),
                 style = "display: flex; gap: 6px; align-items: center;"
             ),
@@ -587,21 +661,25 @@ function dashboard_app(config::AbstractDict)
                     Bonito.DOM.span("Step (d): ", style = "font-size: 12px; font-weight: 600; color: #475569;"),
                     Bonito.DOM.input(type = "number", id = "transport-step", value = "$(state.update_interval)", min = "1", max = "365",
                         style = "width: 55px; padding: 4px 6px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; text-align: right;"),
-                    style = "display: flex; align-items: center; gap: 4px;"
+                    title = "Number of daily time steps (dt = 1 day) executed per UI update tick (1–365 days).",
+                    style = "display: flex; align-items: center; gap: 4px; cursor: help;"
                 ),
                 Bonito.DOM.label(
                     Bonito.DOM.span("Duration (y): ", style = "font-size: 12px; font-weight: 600; color: #475569;"),
                     Bonito.DOM.input(type = "number", id = "transport-years", value = "$(round(Int, state.horizon_days / 365))", min = "1", max = "100",
                         style = "width: 48px; padding: 4px 6px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; text-align: right;"),
-                    style = "display: flex; align-items: center; gap: 4px;"
+                    title = "Total simulation horizon in years (365 days/year; 1–100 years). Continuous runs stop automatically upon reaching this horizon.",
+                    style = "display: flex; align-items: center; gap: 4px; cursor: help;"
                 ),
                 Bonito.DOM.label(
                     Bonito.DOM.span("Rewind (d): ", style = "font-size: 12px; font-weight: 600; color: #475569;"),
                     Bonito.DOM.input(type = "number", id = "transport-rewind", value = "10", min = "1", max = "3650",
                         style = "width: 55px; padding: 4px 6px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; text-align: right;"),
-                    style = "display: flex; align-items: center; gap: 4px;"
+                    title = "Number of simulated days to roll back when clicking Rewind.",
+                    style = "display: flex; align-items: center; gap: 4px; cursor: help;"
                 ),
                 Bonito.DOM.button("⏪ Rewind", type = "button", onclick = "sendTransportRewind()",
+                    title = "Restore the simulation state and time series to (current day − Rewind days).",
                     style = "background: #64748b; color: white; border: none; border-radius: 4px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;"),
                 style = "display: flex; gap: 8px; align-items: center;"
             ),
@@ -610,10 +688,14 @@ function dashboard_app(config::AbstractDict)
 
         tab_nav = Bonito.DOM.div(
             Bonito.DOM.nav(
-                Bonito.DOM.button("1. Controls & AOI Setup", type = "button", class = "tethysbio-tab-btn active", data_tab = "1", onclick = "switchDashboardTab(1)"),
-                Bonito.DOM.button("2. Simulation & Habitat", type = "button", class = "tethysbio-tab-btn", data_tab = "2", onclick = "switchDashboardTab(2)"),
-                Bonito.DOM.button("3. Demographics & Growth", type = "button", class = "tethysbio-tab-btn", data_tab = "3", onclick = "switchDashboardTab(3)"),
-                Bonito.DOM.button("4. Assessment & Calibration", type = "button", class = "tethysbio-tab-btn", data_tab = "4", onclick = "switchDashboardTab(4)"),
+                Bonito.DOM.button("1. Controls & AOI Setup", type = "button", class = "tethysbio-tab-btn active", data_tab = "1", onclick = "switchDashboardTab(1)",
+                    title = "Tab 1: Select the Scotian Shelf Area of Interest (AOI) on ETOPO 2022 bathymetry and inspect the local seasonal bottom-water temperature cycle."),
+                Bonito.DOM.button("2. Simulation & Habitat", type = "button", class = "tethysbio-tab-btn", data_tab = "2", onclick = "switchDashboardTab(2)",
+                    title = "Tab 2: View the 2D spatial habitat lattice and individual crab distribution, draw no-take MPA exclusion zones, track log10 population trajectories, and adjust environmental and fishery parameters."),
+                Bonito.DOM.button("3. Demographics & Growth", type = "button", class = "tethysbio-tab-btn", data_tab = "3", onclick = "switchDashboardTab(3)",
+                    title = "Tab 3: Inspect the 20-stage ontogenetic distribution, sex-specific terminal-molt maturity ogives and trap selectivity, and population-weighted carapace width kernel densities."),
+                Bonito.DOM.button("4. Assessment & Calibration", type = "button", class = "tethysbio-tab-btn", data_tab = "4", onclick = "switchDashboardTab(4)",
+                    title = "Tab 4: Evaluate annual biomass and harvest summaries, Ricker and Beverton-Holt stock-recruitment fits, and Schaefer / Delay-Difference macro-models."),
                 class = "tethysbio-tab-bar"
             ),
             transport_controls,
@@ -663,6 +745,8 @@ function dashboard_app(config::AbstractDict)
                     grid-template-columns: repeat(2, minmax(0, 1fr));
                     gap: 18px;
                     align-items: start;
+                    width: 80%;
+                    margin: 0 auto;
                 }
                 #tab-page-2.active {
                     display: grid;

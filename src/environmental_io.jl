@@ -137,31 +137,33 @@ end
 function load_environmental_dataset(path::AbstractString; backend = nothing)
     clean_path = String(path)
     if endswith(clean_path, ".parquet")
-        ds = open(clean_path, "r") do io
-            Parquet2.Dataset(io)
+        df = open(clean_path, "r") do io
+            ds = Parquet2.Dataset(io)
+            out = DataFrame(ds; copycols = true)
+            close(ds)
+            return out
         end
-        df = DataFrame(ds; copycols = true)
-        close(ds)
         return df
     elseif endswith(clean_path, ".jld2")
-        return JLD2.load(clean_path)
+        error("Legacy .jld2 environmental files are no longer supported ($(clean_path)); use .zarr, .arrow, or .parquet.")
     elseif isdir(clean_path)
         pq_candidate = joinpath(clean_path, "bathymetry.parquet")
         if isfile(pq_candidate)
             return load_environmental_dataset(pq_candidate)
         end
-        pq_sibling = joinpath(dirname(clean_path), "bathymetry.parquet")
-        if isfile(pq_sibling)
-            return load_environmental_dataset(pq_sibling)
-        end
         # Zarr store
-        if isfile(joinpath(clean_path, ".zgroup")) || isfile(joinpath(clean_path, ".zattrs")) ||
+        if isfile(joinpath(clean_path, ".zgroup")) ||
+           isfile(joinpath(clean_path, ".zattrs")) ||
            isfile(joinpath(clean_path, ".zarray"))
             return _load_zarr_dataset(clean_path)
         end
         # Heuristic: directory contains .zarray anywhere
         if any(f -> endswith(f, ".zarray"), readdir(clean_path))
             return _load_zarr_dataset(clean_path)
+        end
+        pq_sibling = joinpath(dirname(clean_path), "bathymetry.parquet")
+        if isfile(pq_sibling)
+            return load_environmental_dataset(pq_sibling)
         end
     end
     throw(ArgumentError("Unsupported or missing environmental dataset: $(clean_path)"))
@@ -304,8 +306,8 @@ Locate bathymetry files internal to `output_dir` or `TethysBio/data`.
 function local_bathymetry_path(output_dir::AbstractString)
     candidates = (
         joinpath(output_dir, "bathymetry.parquet"),
-        joinpath(output_dir, "bathymetry.jld2"),
         joinpath(output_dir, "bathymetry.zarr"),
+        joinpath(output_dir, "bathymetry.arrow"),
         tethysbio_data_path("environmental", "bathymetry.parquet"),
         tethysbio_data_path("inputs", "bathymetry.parquet"),
         tethysbio_data_path("environmental", "bathymetry.zarr"),
@@ -322,7 +324,8 @@ Locate hydrography files internal to `output_dir` or `TethysBio/data`.
 """
 function local_hydrography_path(env_params::EnvironmentParams, output_dir::AbstractString)
     source = Symbol(env_params.temperature_source)
-    month = lpad(string(env_params.temperature_month), 2, '0')
+    m_eff = env_params.temperature_month == 0 ? 1 : env_params.temperature_month
+    month = lpad(string(m_eff), 2, '0')
     candidates = (
         joinpath(output_dir, "hydrography_$(source)_$(month).parquet"),
         joinpath(output_dir, "woa23_temperature_$(month)_0.25deg.zarr"),
@@ -375,7 +378,7 @@ function fetch_local_bathymetry!(
     end
 
     df = DataFrame(longitude = rows_lon, latitude = rows_lat, elevation = rows_elev)
-    Parquet2.writefile(target, df)
+    Parquet2.writefile(target, df; compression_codec = :zstd)
     if verbose
         println("  [TethysBio] Generated local bathymetry Parquet -> $(target)")
     end

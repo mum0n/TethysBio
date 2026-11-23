@@ -70,6 +70,61 @@ include("test_fixtures.jl")
         @test model.aggregate_populations.groups[end].abundance > 5000
     end
 
+    @testset "Arrhenius Seasonal Hatching" begin
+        phen = TethysBio.PhenologyParams()
+        @test isapprox(TethysBio.arrhenius_hatch_rate(3.0), 1.0; atol = 1e-12)
+        @test isapprox(TethysBio.arrhenius_rate(3.0), 1.0; atol = 1e-12)
+        @test TethysBio.arrhenius_hatch_rate(6.0) > 1.0
+        @test 0.0 < TethysBio.arrhenius_hatch_rate(0.0) < 1.0
+
+        # Arrhenius physiological degree-day increment:
+        # exact parity (4.5 DD/day) at T_ref = 3.0 °C, and smooth positive progression at -1.5 °C
+        @test isapprox(TethysBio.arrhenius_degree_day_increment(3.0, 1.0), 4.5; atol = 1e-12)
+        @test TethysBio.arrhenius_degree_day_increment(-1.5, 1.0) > 2.5
+        @test TethysBio.arrhenius_degree_day_increment(6.0, 1.0) >
+              TethysBio.arrhenius_degree_day_increment(3.0, 1.0) >
+              TethysBio.arrhenius_degree_day_increment(0.0, 1.0)
+
+        rng = Random.MersenneTwister(42)
+        warm_days = [TethysBio.sample_seasonal_hatch_day(60.0, 5.0, phen, 365.0, rng) for _ in 1:200]
+        cold_days = [TethysBio.sample_seasonal_hatch_day(60.0, 0.0, phen, 365.0, rng) for _ in 1:200]
+
+        # Warm females (5 °C) brood annually in Year +1 Jan-Apr; cold females (0 °C) brood biennially in Year +2 Jan-Apr
+        @test all(d -> 366.0 <= d <= 485.0, warm_days)
+        @test all(d -> 731.0 <= d <= 850.0, cold_days)
+        @test all(d -> 1.0 <= mod(d, 365.0) <= 120.0, warm_days)
+        @test all(d -> 1.0 <= mod(d, 365.0) <= 120.0, cold_days)
+
+        # Annual-mean brooding temperature invariance under seasonal forcing:
+        # early-spring (DOY 31) and late-spring (DOY 115) mating in a 4 °C annual-mean
+        # regime with ±3 °C seasonal amplitude must both evaluate at the 4 °C annual mean.
+        env_seas = TethysBio.EnvironmentParams(temp_offset = 4.0, temp_multiplier = 3.0)
+        m_seas = initialize_model(
+            n_agents = 0,
+            grid = (5, 5),
+            seed = 101,
+            params = TethysBio.IBMParameters(environment = env_seas)
+        )
+        m_seas.current_time = 30.0
+        model_step!(m_seas) # current_time = 31.0 (cold late-winter phase)
+        t_mean_early = TethysBio.local_annual_mean_bottom_temperature(m_seas, 3, 3)
+        m_seas.current_time = 114.0
+        model_step!(m_seas) # current_time = 115.0 (warming late-spring phase)
+        t_mean_late = TethysBio.local_annual_mean_bottom_temperature(m_seas, 3, 3)
+        @test isapprox(t_mean_early, 4.0; atol = 1e-10)
+        @test isapprox(t_mean_late, 4.0; atol = 1e-10)
+
+        # Developmental cohort separation in merge_cohort_groups:
+        # a nearly ready Zoea I cohort (DD = 250) and a newly hatched Zoea I cohort (DD = 0)
+        # in the same cell must not be averaged into a single sub-threshold group.
+        g_old = TethysBio.AggregateGroup(1, 1, 1000.0, 1.3, 0.001, 35.0, 250.0, 10.0, (2, 2))
+        g_new = TethysBio.AggregateGroup(2, 1, 1000.0, 1.3, 0.001, 0.0, 0.0, 45.0, (2, 2))
+        g_same = TethysBio.AggregateGroup(3, 1, 500.0, 1.3, 0.001, 1.0, 5.0, 44.0, (2, 2))
+        merged_grps = TethysBio.merge_cohort_groups([g_old, g_new, g_same])
+        @test length(merged_grps) == 2
+        @test any(g -> isapprox(g.degree_days, 250.0; atol = 1e-9), merged_grps)
+    end
+
     @testset "Enhanced Simulation Output Metrics" begin
         # 1. Weight filter functions
         # These must be genuinely mature: the old predicate treated any
@@ -224,7 +279,12 @@ include("test_fixtures.jl")
 
     @testset "Multi-Attribute Criteria Evaluation & Orchestrator" begin
         # 1. Evaluate population criteria on a running model
-        m_test = initialize_model(n_agents = 25, grid = (20, 20), seed = 99)
+        m_test = initialize_model(
+            n_agents = 25,
+            grid = (20, 20),
+            seed = 99,
+            params = IBMParameters(simulation = SimulationParams(unit_meters = 50.0))
+        )
         agent_df, model_df = run_simulation(m_test, 60;
             adata = [(:stage, length), (:size, safe_mean)],
             mdata = [:total_catch_numbers]
@@ -244,20 +304,20 @@ include("test_fixtures.jl")
 
         # 2. Test orchestrator parsing helpers
         include(projectdir("scripts", "organism_orchestrator.jl"))
-        vary_parsed = parse_vary_string("temp_base=3.5,5.0;food_max=8.0,12.0")
-        @test haskey(vary_parsed, :temp_base)
+        vary_parsed = parse_vary_string("temp_offset=3.5,5.0;food_max=8.0,12.0")
+        @test haskey(vary_parsed, :temp_offset)
         @test haskey(vary_parsed, :food_max)
-        @test vary_parsed[:temp_base] == [3.5, 5.0]
+        @test vary_parsed[:temp_offset] == [3.5, 5.0]
         @test vary_parsed[:food_max] == [8.0, 12.0]
 
-        range_parsed = parse_vary_string("temp_base=3.0:1.0:5.0")
-        @test range_parsed[:temp_base] == [3.0, 4.0, 5.0]
+        range_parsed = parse_vary_string("temp_offset=3.0:1.0:5.0")
+        @test range_parsed[:temp_offset] == [3.0, 4.0, 5.0]
 
         grid = build_parameter_grid(vary_parsed)
         @test length(grid) == 4
 
         cli_orch = parse_orchestrator_cli([
-            "--vary=temp_base=4.0,5.0",
+            "--vary=temp_offset=4.0,5.0",
             "--days=100",
             "--max_trials=5",
             "--no-stop_on_first_pass"
@@ -343,7 +403,7 @@ include("test_fixtures.jl")
         # within the normal thermal range, so molting is not shut off mid-season.
         default_params = IBMParameters()
         @test default_params.phenology.molt_thermal_onset >
-              default_params.environment.temp_base + default_params.environment.temp_amplitude
+              default_params.environment.temp_offset + default_params.environment.temp_multiplier
         @test molt_probability(org_ready, 7.5, 190.0) == molt_probability(org_ready, 3.0, 190.0)
 
         # 5. Multi-component mortality: soft shell vulnerability & adult senescence
@@ -368,8 +428,7 @@ include("test_fixtures.jl")
         # age — age since that last moult — lands either side of the threshold rather
         # than negative, which is what a raw `age_days` below the stage sum gives.
         m_st = default_params.organism.max_stage_male
-        intermolt_sum = default_params.organism.shell_age_stage_offset *
-                        (m_st - default_params.organism.shell_age_first_stage)
+        intermolt_sum = 180.0 * (m_st - 6)
         young_adult = Organism(
             5, (5, 5), adult, male, m_st,
             intermolt_sum + 4 * default_params.simulation.days_per_year,
@@ -427,7 +486,12 @@ include("test_fixtures.jl")
         rm(tmp_cfg_file; force = true)
 
         # 2. Demographic caching in model_step!
-        model = initialize_model(n_agents = 0, grid = (10, 10), seed = 999)
+        taxis_cfg = default_ibm_configuration()
+        taxis_cfg[:n_agents] = 0
+        taxis_cfg[:grid] = (10, 10)
+        taxis_cfg[:seed] = 999
+        taxis_cfg[:max_move_m_per_year] = 365.0
+        model = initialize_model(taxis_cfg)
         @test model.n_benthic_organisms == 0
         @test model.n_mature_males == 0
 
@@ -811,65 +875,42 @@ include("test_fixtures.jl")
         @test mdf2[end, :n_benthic_organisms] >= 60
     end
 
-    @testset "Shell age is one definition, and senescence follows age" begin
-        # Regression: mortality senescence used *time since the last ecdysis* while
-        # fecundity senescence used inferred shell age. Those are different
-        # quantities, so senescence was keyed on molt recency rather than age: a
-        # ten-year-old that had molted yesterday had zero mortality senescence, and
-        # a one-year-old that last molted 2000 days ago matched the ten-year-old
-        # exactly. Because a terminal-molt individual never molts again, its
-        # "shell age" also grew without bound and the daily hazard reached 6.6e3
-        # before the cap hid it.
-
+    @testset "Shell age is post-molt carapace age, and senescence follows it" begin
         p = IBMParameters()
         m = initialize_model(n_agents = 1, grid = (8, 8), seed = 1, params = p)
         org = first(allagents(m))
         org.is_mature = true
-        op = p.organism
 
-        # The documented inference, and it is age-based.
-        st_shell = 12
-        org.stage = st_shell
-        org.age_days = 4000.0
-        @test shell_age_years(org, p) ≈
-              (4000.0 - op.shell_age_stage_offset *
-               (st_shell - op.shell_age_first_stage)) /
-              p.simulation.days_per_year
-        @test shell_age_years(org, p) >= 1.0     # floored
-        org.age_days = 0.0
-        @test shell_age_years(org, p) == 1.0     # floored, never negative
+        # Post-ecdysis shell age: (current_time - last_growth_event_time) / days_per_year
+        org.last_growth_event_time = 100.0
+        @test shell_age(org, 830.0, p) ≈ 730.0 / p.simulation.days_per_year
+        @test shell_age_years(org, 830.0, p) ≈ 730.0 / p.simulation.days_per_year
+        @test shell_age(org, 150.0, p) ≈ 50.0 / p.simulation.days_per_year
+        @test shell_age_years(org, 150.0, p) == 1.0  # floored at 1 year for parity
 
-        # Fecundity and mortality now read the same value.
         fem = deepcopy(org)
         fem.sex = female
         fem.is_mature = true
-        # Terminally moulted: senescence is wear-out on a grown animal, and only a
-        # finished one pays it.
         fem.stage = p.organism.max_stage_female
         fem.age_days = 4000.0
-        fem.last_growth_event_time = -10.0       # molted just now
-        aged = deepcopy(fem)
-        aged.last_growth_event_time = -4000.0    # has not molted in 11 years
+        fem.last_growth_event_time = 0.0
 
-        # Senescence must depend on age and NOT on molt recency.
         q = IBMParameters(
             baseline_rate_by_stage = fill(0.0, 24),
-        rate_predation = 0.0, rate_soft_shell = 0.0,
+            rate_predation = 0.0, rate_soft_shell = 0.0,
             rate_starvation = 0.0, rate_thermal = 0.0, rate_cannibalism = 0.0,
             rate_senescence = 0.2, senescence_age_threshold = 3.0
         )
-        s_recent = mortality_components(fem, 3.0, 0.0, 10.0; params = q).senescence
-        s_stale = mortality_components(aged, 3.0, 0.0, 4000.0; params = q).senescence
-        @test s_recent ≈ s_stale                # molt recency is irrelevant
-        @test s_recent > 0.0                     # and it is genuinely age-based
+        # Newly molted terminal adult (shell age < 3 yr) pays zero senescence
+        s_recent = mortality_components(fem, 3.0, 0.0, 100.0; params = q).senescence
+        # Old-shell terminal adult (shell age > 3 yr) pays positive senescence
+        s_stale = mortality_components(fem, 3.0, 0.0, 4000.0; params = q).senescence
+        @test s_recent == 0.0
+        @test s_stale > 0.0
 
-        young = deepcopy(fem)
-        young.age_days = 200.0
-        @test mortality_components(young, 3.0, 0.0, 4000.0; params = q).senescence == 0.0
-
-        # Fecundity senescence uses the same inferred age, so the two agree.
-        @test fecundity(fem; params = p, deterministic = true) ==
-              fecundity(aged; params = p, deterministic = true)
+        # Fecundity senescence uses the same post-molt shell age when current_time is passed
+        @test fecundity(fem; current_time = 100.0, params = p, deterministic = true) !=
+              fecundity(fem; current_time = 4000.0, params = p, deterministic = true)
     end
 
     @testset "Individuation follows the configured juvenile boundary" begin
@@ -1070,5 +1111,50 @@ include("test_fixtures.jl")
         @test cumulative_maturity_curves(sizes, male) == cum_m
         @test cumulative_maturity_curves(sizes, 0) == cum_m
         @test cumulative_maturity_curves(sizes, female) == cum_f
+    end
+
+    @testset "Fishery removal, spermatheca storage, and ecdysis terminal molt" begin
+        # 1. Legal male caught by fishery is removed from the population
+        p_fish = IBMParameters(
+            toggles = ProcessToggles(use_molting = false, use_reproduction = false,
+                                     use_movement = false, use_energetics = false),
+            mortality = MortalityParams(baseline_rate_by_stage = fill(0.0, 24),
+                                        rate_predation = 0.0, rate_soft_shell = 0.0,
+                                        rate_starvation = 0.0, rate_thermal = 0.0,
+                                        rate_senescence = 0.0, rate_cannibalism = 0.0),
+            fishery = FisheryParams(legal_size_male = 95.0,
+                                    fishing_probability_daily = 1.0,
+                                    fishing_season_start = 1.0,
+                                    fishing_season_end = 365.0)
+        )
+        m_fish = initialize_model(n_agents = 0, grid = (6, 6), seed = 7, params = p_fish)
+        add_agent!((3, 3), m_fish, 14, male, 3000.0, 120.0, 600.0, 20.0,
+                   0.0, 0.0, false, 0, 0.0, 0, true)
+        @test nagents(m_fish) == 1
+        step!(m_fish, 1)
+        @test m_fish.total_catch_numbers == 1
+        @test m_fish.deaths_fishery == 1
+        @test nagents(m_fish) == 0
+
+        # 2. Female with stored sperm extrudes a clutch without nearby males
+        p_sperm = IBMParameters(
+            toggles = ProcessToggles(use_spermatheca = true, use_reproduction = true),
+            phenology = PhenologyParams(mating_season_start = 0.0, mating_season_end = 365.0)
+        )
+        m_sperm = initialize_model(n_agents = 0, grid = (6, 6), seed = 8, params = p_sperm)
+        fem_s = add_agent!((3, 3), m_sperm, 13, female, 2500.0, 65.0, 100.0, 20.0,
+                           -400.0, 0.0, true, 0, 0.0, 2, true)
+        perform_reproduction!(fem_s.behavior, fem_s, m_sperm)
+        @test fem_s.egg_count > 0
+        @test fem_s.sperm_clutches == 1
+
+        # 3. Ecdysis-linked terminal molt inside perform_molt!
+        p_molt = IBMParameters()
+        m_molt = initialize_model(n_agents = 0, grid = (6, 6), seed = 9, params = p_molt)
+        big_imm = add_agent!((3, 3), m_molt, 14, male, 3000.0, 135.0, 500.0, 20.0,
+                             0.0, 0.0, false, 0, 0.0, 0, false)
+        perform_molt!(big_imm, 100.0, 3.0; params = p_molt, rng = MersenneTwister(9))
+        @test big_imm.is_mature == true
+        @test big_imm.is_mating_ready == true
     end
 end

@@ -61,8 +61,10 @@ using TethysBio
     @test idx_map.start < idx_lon.start < idx_presets.start
 
     steering_doc = TethysBio.WebDashboard.dashboard_steering_document(config)
-    @test occursin("Simulation & Environmental Controls", steering_doc)
-    @test occursin("Commercial Fishing Activity", steering_doc)
+    @test occursin("Grid & Spatial Habitat", steering_doc)
+    @test occursin("Thermal Environment", steering_doc)
+    @test occursin("Habitat & Carrying Capacity", steering_doc)
+    @test occursin("Commercial Fishery", steering_doc)
     @test occursin("Biological Processes", steering_doc)
     @test !occursin("Biological Process Toggles", steering_doc)
     @test occursin("ctrl_food_avail", steering_doc)
@@ -79,4 +81,31 @@ using TethysBio
     day = TethysBio.WebDashboard.advance_to_day!(state, 10)
     @test day == 10
     @test state.current_day == 10
+
+    status_obs = TethysBio.WebDashboard.Bonito.Observable("")
+    image_obs = Dict(
+        name => TethysBio.WebDashboard.Bonito.Observable(imgs[name])
+        for (name, _) in TethysBio.WebDashboard.DASHBOARD_PANELS
+    )
+    TethysBio.WebDashboard.apply_browser_message!(
+        state,
+        Dict{String, Any}(
+            "type" => "exclusion_zone",
+            "xmin" => 10.0,
+            "xmax" => 25.0,
+            "ymin" => 15.0,
+            "ymax" => 35.0
+        ),
+        status_obs,
+        image_obs
+    )
+    @test length(state.exclusion_boxes) == 1
+    model_boxes = TethysBio.Agents.abmproperties(state.model)[:exclusion_boxes]
+    @test length(model_boxes) == 1
+    @test model_boxes[1].xmin == 10.0 && model_boxes[1].xmax == 25.0
+
+    TethysBio.WebDashboard.rebuild_model!(state)
+    rebuilt_boxes = TethysBio.Agents.abmproperties(state.model)[:exclusion_boxes]
+    @test length(rebuilt_boxes) == 1
+    @test rebuilt_boxes[1].xmin == 10.0 && rebuilt_boxes[1].ymax == 35.0
 end

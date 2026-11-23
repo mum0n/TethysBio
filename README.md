@@ -15,9 +15,9 @@ julia --project=. scripts/organism_ibm.jl --config=configs/snowcrab.toml --save
 
 ## Behavioral Dispatch and Reporting Invariants
 
-The `SpeciesBehavior` abstract type establishes the primary extension interface for biological implementations. Generic simulation routines query species-specific rates, allometric coefficients, and developmental stage limits strictly through dynamic dispatch on this type. Methods such as `stage_size_lower_bound`, `growth_increment`, and `build_stages` require an explicit behavioral instance, ensuring that newly implemented species are evaluated against their own parameterizations rather than silently inheriting reference coefficients.
+The `SpeciesBehavior` abstract type establishes the primary extension interface for biological implementations. Generic simulation routines query species-specific rates, allometric coefficients, and developmental stage limits strictly through dynamic dispatch on this type. Methods such as `stage_size_lower_bound`, `growth_increment`, and `build_stages` require an explicit behavioral instance so that new species are evaluated against their own parameterizations rather than inheriting reference coefficients.
 
-Two reporting invariants characterize demographic accounting. In accordance with standard fisheries stock assessment conventions, total catch (`catch_total`) and legal catch (`catch_legal`) are recorded as distinct telemetry columns. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals strictly to morphometrically mature males exceeding legal size limits ($CW \ge 95$ mm). Both series report identical values unless experimental configurations explicitly admit sublegal retention. Additionally, commercial fishery activation is controlled through a single parameter, `fishery.fishing_probability_daily`. A value of zero completely deactivates harvest removals without requiring secondary configuration switches, ensuring unambiguous correspondence between input parameters and model outputs.
+Two reporting invariants characterize demographic accounting. In accordance with standard fisheries stock assessment conventions, total catch (`catch_total`) and legal catch (`catch_legal`) are recorded as distinct telemetry columns. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals strictly to morphometrically mature males exceeding legal size limits ($CW \ge 95$ mm). Both series report identical values unless experimental configurations explicitly admit sublegal retention. Commercial fishery activation is controlled by `fishery.fishing_probability_daily` and `fishery.fishing_harvest_rate_annual`; setting both to zero disables harvest removals without secondary configuration switches.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ TethysBio/
 │   ├── default.toml          # baseline parameter struct defaults
 │   └── snowcrab.toml         # snow crab empirical calibration and operating scale
 ├── docs/
-│   ├── TethysBio.md          # comprehensive system reference and API documentation
+│   ├── TethysBio.md          # system reference and API documentation
 │   └── snowcrab_ibm_research_paper.md # mathematical specification and research paper
 ├── src/
 │   ├── TethysBio.jl          # module definition and public API exports
@@ -44,16 +44,19 @@ TethysBio/
 │   ├── simulation.jl         # grid setup, agent/model step execution, batch simulations
 │   ├── analysis.jl           # demographic summaries, macro-ecological models, criteria
 │   ├── cli.jl                # argument parsing, telemetry reporting, batch orchestration
-│   ├── visualization.jl      # diagnostic figures and video recording via CairoMakie
-│   ├── gui.jl                # real-time interactive dashboard via GLMakie
+│   ├── environmental_io.jl   # local bathymetry, hydrography, and coastline loaders
 │   ├── assimilation.jl       # environmental store ingestion and data reading
-│   └── notebook_support.jl   # interactive widgets and plotting helpers for Pluto
+│   ├── dashboard_shared.jl   # shared AOI, stage-cohort, and TOML export helpers
+│   ├── visualization.jl      # diagnostic figures and video recording via CairoMakie
+│   ├── web_dashboard.jl      # interactive HTML/Bonito browser dashboard
+│   └── dashboard_widgets.jl  # interactive HTML widgets and Makie dashboard panels
 ├── notebooks/
 │   ├── README.md             # instructions for running Pluto notebooks
 │   └── TethysBioNotes.jl     # research notebook covering configuration, calibration, and models
 ├── scripts/
 │   ├── organism_ibm.jl       # simulation execution CLI
 │   ├── organism_orchestrator.jl # calibration and sensitivity search driver
+│   ├── fetch_environmental.jl # ETOPO/WOA23 and coastline ingestion tool
 │   └── fit_macro_models.jl   # post-hoc macro-ecological model fitting tool
 └── test/
     ├── runtests.jl           # test suite dispatcher across modular segments
@@ -61,6 +64,7 @@ TethysBio/
     ├── test_config_parameters.jl # configuration parsing, serialization, and parameter checks
     ├── test_fixtures.jl      # shared synthetic test fixtures
     ├── test_habitat_environment.jl # spatial grids and environmental store integration
+    ├── test_html_dashboard.jl # web dashboard configuration, widgets, and MPA state tests
     ├── test_macro_dynamics.jl # macro surplus production and Leslie matrix tests
     ├── test_simulation_agents.jl # agent lifecycle, bioenergetics, and stepping invariants
     └── test_visualization_gui.jl # figure generation and dashboard tests
@@ -88,7 +92,7 @@ The lower size boundary for each developmental stage follows a saturating expone
 
 $$\ln S(\iota) = \ln L_\infty + (\ln S_0 - \ln L_\infty) \exp(-\kappa (\iota - \iota_0))$$
 
-anchored at early instars and approaching asymptotic dimension $L_\infty$, ensuring that staged size intervals remain strictly within biological limits.
+anchored at early instars and approaching asymptotic dimension $L_\infty$, bounding staged size intervals within biological limits.
 
 Morphometric maturity probability at ecdysis is governed by a logistic ogive parameterized by median size $CW_{50}$ and slope $\beta$:
 
@@ -96,11 +100,11 @@ $$P(\text{mature} \mid CW, T) = \frac{1}{1 + \exp(-(\alpha + \beta \ln(CW) + \ga
 
 Terminal morphometric maturity is irreversible; once an individual matures, ecdysial growth ceases permanently.
 
-Daily natural mortality integrates multiple independent hazards:
+Daily natural mortality integrates multiple independent hazard rates:
 
-$$M_{\text{daily}} = M_{\text{base}} + M_{\text{pred}}(CW) + M_{\text{soft}}(\Delta t) + M_{\text{starve}}(E) + M_{\text{thermal}}(T) + M_{\text{senescence}}(\tau) + M_{\text{cannibal}}$$
+$$H_{\text{daily}} = h_{\text{base}} + h_{\text{pred}}(CW) + h_{\text{soft}}(\Delta t) + h_{\text{starve}}(E) + h_{\text{thermal}}(T) + h_{\text{senescence}}(\tau) + h_{\text{cannibal}}$$
 
-Total daily mortality is modulated by a population density feedback term $1 + (N / K)^\gamma$, where $N$ represents total benthic abundance (individuated agents plus unindividuated aggregate cohorts) and $K$ denotes benthic carrying capacity (`environment.benthic_carrying_capacity`). Carrying capacity must exceed seeded abundance to avoid excessive baseline mortality upon simulation initialization.
+Total hazard is modulated by a population density feedback term $1 + (N / K)^\gamma$, where $N$ represents total benthic abundance (individuated agents plus unindividuated aggregate cohorts) and $K$ denotes benthic carrying capacity (derived from `environment.benthic_carrying_capacity_density` and domain area, or `benthic_carrying_capacity`). Carrying capacity must exceed seeded abundance to avoid excessive baseline mortality upon simulation initialization. Over a step of length $\Delta t$, the realized mortality probability follows competing risks, $P_{\text{mort}} = 1 - \exp(-H_{\text{daily}} \Delta t)$, with cause-specific probabilities allocated proportionally by $h_i / H_{\text{daily}}$. Fishery removals scale consistently across $\Delta t$ as $1 - (1 - p_{\text{daily}})^{\Delta t}$.
 
 Brood fecundity is parameterized through allometric power functions differentiated by maternal reproductive history, distinguishing primiparous females producing their first clutch from multiparous females producing subsequent broods. Fecundity in older multiparous females undergoes cuticular senescence discounting based upon post-terminal shell age.
 
@@ -161,6 +165,7 @@ julia --project=. test/runtests.jl habitat      # habitat suitability, environme
 julia --project=. test/runtests.jl macro        # macro-ecological models and Leslie matrices
 julia --project=. test/runtests.jl config       # TOML configuration and parameter parsing
 julia --project=. test/runtests.jl simulation   # agent stepping, bioenergetics, dispersal
+julia --project=. test/runtests.jl html         # web dashboard configuration, widgets, MPA state
 julia --project=. test/runtests.jl vis          # diagnostic plots and visual interfaces
 ```
 

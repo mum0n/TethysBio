@@ -65,7 +65,7 @@ Allometry   Development         Phenology         Reproduction
 
 Species behavioral dispatch represents the explicit extensibility interface of the package. Methods in the generic simulation tier (`stage_size_lower_bound`, `growth_increment`, and `build_stages`) require an explicit `SpeciesBehavior` instance, raising a runtime error if called with an unrecognized or unconfigured dispatch type. This strict dispatch contract guarantees that newly parameterized species are evaluated against their own biological rates rather than inheriting reference parameters.
 
-Two reporting invariants characterize the demographic output series. Total catch (`catch_total`) and legal catch (`catch_legal`) are reported as separate columns to conform to stock assessment conventions. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals strictly to morphometrically mature males exceeding legal size limits ($CW \ge 95$ mm). Both series report identical values unless experimental configurations explicitly admit sublegal retention. Additionally, commercial fishery activation is controlled through a single parameter, `fishery.fishing_probability_daily`. A value of zero completely deactivates harvest removals without requiring secondary configuration switches, ensuring unambiguous correspondence between input parameters and model outputs.
+Two reporting invariants characterize the demographic output series. Total catch (`catch_total`) and legal catch (`catch_legal`) are reported as separate columns to conform to stock assessment conventions. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals strictly to morphometrically mature males exceeding legal size limits ($CW \ge 95$ mm). Both series report identical values unless experimental configurations explicitly admit sublegal retention. Commercial fishery activation is controlled by `fishery.fishing_probability_daily` and `fishery.fishing_harvest_rate_annual`; setting both to zero disables harvest removals without secondary configuration switches.
 
 ## 2. Package Organization
 
@@ -75,35 +75,49 @@ The source repository is organized into focused, modular components:
 TethysBio/
 ├── Project.toml              # Dependencies and compatibility bounds
 ├── docs/
-│   ├── TethysBio.md             # Comprehensive architecture and API reference (this file)
+│   ├── TethysBio.md             # Architecture and API reference (this file)
 │   └── deep_check_2026-10.md # Methodological audit of documentation claims (2026-10)
 ├── src/
-│   ├── TethysBio.jl             # Module definition, includes, and exported public APIs
-│   ├── types.jl              # Core type system: Organism, StageDefinition, IBMParameters
-│   ├── organism_dynamics.jl  # Generic growth, allometry fallbacks, bioenergetics, molt
-│   ├── species.jl            # Species behaviour: allometry, phenology, reproduction
-│   ├── simulation.jl         # Grid initialization, agent/model steppers, simulation runner
-│   ├── cli.jl                # CLI entry points: parsing, configuration layers, reporting
-│   ├── assimilation.jl       # Environmental store: local dataset fetch, manifest, read-back
-│   ├── notebook_support.jl   # Pluto widget builders and notebook-facing dashboards
-│   ├── analysis.jl           # KDE, OLS/IRLS estimation, Leslie matrices, macro models
-│   ├── visualization.jl      # Diagnostic figures and video animations (CairoMakie)
-│   └── gui.jl                # Real-time interactive 3-dashboard GUI (GLMakie)
+│   ├── TethysBio.jl                  # Module definition, includes, and exported public APIs
+│   ├── types.jl                      # Core type system: Organism, StageDefinition, IBMParameters
+│   ├── organism_dynamics.jl          # Bioenergetics, mass-conserving ecdysis, mortality, cohort dynamics
+│   ├── species.jl                    # Species behaviour: allometry, Arrhenius phenology, reproduction
+│   ├── simulation.jl                 # ModelProperties, configuration loading, grid & cohort initialization
+│   ├── simulation_step.jl            # Local B×B crowding, habitat taxis, agent_step!, model_step!
+│   ├── cli.jl                        # CLI entry points: parsing, configuration layers, reporting
+│   ├── assimilation.jl               # Environmental store: local dataset fetch, manifest, read-back
+│   ├── environmental_io.jl           # Local bathymetry, hydrography, and coastline loaders
+│   ├── hsi.jl                        # Habitat suitability index cubes and bioenergetic scope
+│   ├── dashboard_shared.jl           # Shared AOI, stage-cohort, and TOML scenario export helpers
+│   ├── dashboard_widgets.jl          # Shared widget and Pluto notebook control builders
+│   ├── dashboard_plots.jl            # Standalone CairoMakie dashboard plot renderers
+│   ├── analysis.jl                   # KDE, IRLS logistic fits, demographic & stock-recruitment analysis
+│   ├── analysis_io.jl                # Parquet/TOML simulation result persistence and annual production
+│   ├── analysis_surplus.jl           # Schaefer & Deriso-Schnute surplus-production fitting and Mohn's ρ
+│   ├── analysis_leslie_criteria.jl   # Generalized Leslie stage matrices and multi-attribute criteria
+│   ├── analysis_empirical.jl         # Multivariate empirical survey covariance and trait sampling
+│   ├── visualization.jl              # Diagnostic figures and video animations (CairoMakie)
+│   ├── visualization_panels.jl       # Multi-panel diagnostic plot layouts
+│   ├── gui.jl                        # Real-time interactive 4-tab desktop GUI (GLMakie)
+│   └── web_dashboard.jl              # Browser-based interactive 4-tab dashboard (Bonito)
 ├── configs/
-│   ├── default.toml          # Every declared parameter, at its struct default
-│   └── snowcrab.toml         # Snow crab overlay: biology plus operating scale
+│   ├── default.toml                  # Every declared parameter, at its struct default
+│   └── snowcrab.toml                 # Snow crab overlay: biology plus operating scale
 ├── scripts/
-│   ├── organism_ibm.jl       # CLI simulation application
-│   ├── organism_orchestrator.jl # Parameter variation and calibration orchestrator
-│   └── fit_macro_models.jl   # Post-hoc macro-model fitting CLI for saved results
+│   ├── organism_ibm.jl               # CLI simulation application
+│   ├── organism_orchestrator.jl      # Parameter variation and calibration orchestrator
+│   ├── fetch_environmental.jl        # ETOPO/WOA23 and coastline ingestion CLI
+│   ├── fit_macro_models.jl           # Post-hoc macro-model fitting CLI for saved results
+│   └── check_js_parity.jl            # Automated parameter parity check against agentsnowcrab
 ├── notebooks/
 │   ├── README.md             # Pluto launch and headless-run instructions
 │   └── TethysBioNotes.jl        # Pluto research notebook
 └── test/
-    ├── runtests.jl           # Suite entry point: biology, macro, config, simulation, vis, habitat
+    ├── runtests.jl           # Suite entry point: biology, macro, config, simulation, habitat, html, vis
     ├── test_fixtures.jl      # Shared fixtures and synthetic datasets
     ├── test_allometry_biology.jl
     ├── test_habitat_environment.jl
+    ├── test_html_dashboard.jl
     ├── test_macro_dynamics.jl
     ├── test_simulation_agents.jl
     ├── test_config_parameters.jl
@@ -115,17 +129,22 @@ TethysBio/
 | Source File | Primary Responsibility |
 |---|---|
 | [`src/types.jl`](src/types.jl) | Declares abstract interface (`SpeciesBehavior`, `SpeciesParams`), agent structs (`Organism`), cohort containers (`AggregateGroup`), configuration (`IBMParameters`), and matrix types (`StageDefinition`, `LeslieMatrixFit`, `MacroModelComparison`). |
-| [`src/organism_dynamics.jl`](src/organism_dynamics.jl) | Implements generic biological interfaces and fallbacks, Kleiber metabolic bioenergetics ($W^{0.75}$), Holling Type II consumption, ecdysis mechanics, mortality hazards, and spatial dispersal. |
-| [`src/species.jl`](src/species.jl) | Implements `SpeciesParams`, `SpeciesBehaviorImpl`, empirical Hiatt increments, log-logistic maturity schedules, allometric fecundity, thermal ecdysial thresholds, and primiparous/multiparous reproductive cycles. |
-| [`src/simulation.jl`](src/simulation.jl) | Manages model instantiation (`initialize_model`), environmental field generation, scheduled time stepping (`agent_step!`, `model_step!`), and batch execution (`run_simulation`). |
+| [`src/organism_dynamics.jl`](src/organism_dynamics.jl) | Implements generic biological interfaces, Kleiber metabolic bioenergetics ($W^{0.75}$) with Boltzmann-Arrhenius maintenance scaling, Holling Type II consumption, mass-conserving ecdysis mechanics, competing-risks mortality hazards, and developmental-quantum cohort merging. |
+| [`src/species.jl`](src/species.jl) | Implements `SpeciesParams`, `SpeciesBehaviorImpl`, empirical Hiatt increments, log-logistic maturity schedules, allometric fecundity, Boltzmann-Arrhenius rate and physiological degree-day scaling (`arrhenius_rate`, `arrhenius_degree_day_increment`), and seasonal clutch hatching (`sample_seasonal_hatch_day`). |
+| [`src/simulation.jl`](src/simulation.jl) | Declares typed `ModelProperties{B<:SpeciesBehavior}`, manages model instantiation (`initialize_model`), environmental field generation, and batch execution (`run_simulation`). |
+| [`src/simulation_step.jl`](src/simulation_step.jl) | Implements $C^0$ bilinear $B \times B$ localized crowding feedback, 9-point Moore habitat taxis with 8-direction inhospitable escape probes, `agent_step!`, and `model_step!`. |
 | [`src/cli.jl`](src/cli.jl) | Resolves the two-layer configuration (baseline `default.toml` plus a run overlay), parses CLI switches into typed parameters, and provides terminal reporting, snapshot telemetry, batch figure export and `julia_main` binary entry points. |
+| [`src/environmental_io.jl`](src/environmental_io.jl) | Loads local Parquet, JLD2, and Zarr environmental stores, resolves bathymetry and monthly hydrography paths, and maps coastline geometries. |
 | [`src/assimilation.jl`](src/assimilation.jl) | Assimilates environmental inputs into the package-local store under data/. |
-| [`src/notebook_support.jl`](src/notebook_support.jl) | Standardized HTML/JS widget builders (domain picker, steering sliders, transport bar) and standalone CairoMakie dashboard panels for the Pluto notebook, mirroring the `gui.jl` dashboards. |
-| [`src/analysis.jl`](src/analysis.jl) | Computes kernel density estimations (KDE), iterative logistic fits (IRLS), demographic summaries, Schaefer and Delay-Difference biomass models, generalized Leslie matrices, and retrospective analyses. |
-| [`src/visualization.jl`](src/visualization.jl) | Generates executive diagnostic figures, maturity ogives, stock-recruitment plots, and video animations via CairoMakie (`Figure` output). |
-| [`src/gui.jl`](src/gui.jl) | Provides interactive real-time multi-dashboard steering GUI with reactive particle streaming, parameter steering, and macro-ecological model fitting via GLMakie (`launch_organism_gui`). |
+| [`src/dashboard_shared.jl`](src/dashboard_shared.jl) | Provides shared AOI climatology/bounds helpers, baseline stage distributions, cohort partitioning, and TOML scenario export (`export_scenario_toml`). |
+| [`src/dashboard_widgets.jl`](src/dashboard_widgets.jl) & [`src/dashboard_plots.jl`](src/dashboard_plots.jl) | Standardized HTML/JS widget builders (domain picker, steering sliders, transport bar) and standalone CairoMakie dashboard plot panels for Pluto notebooks and web views. |
+| [`src/analysis.jl`](src/analysis.jl) & `src/analysis_*.jl` | Modularized analysis layer: kernel density estimation and IRLS logistic ogives (`analysis.jl`), Parquet/TOML persistence (`analysis_io.jl`), Schaefer and delay-difference fitting with Mohn's $\rho$ (`analysis_surplus.jl`), generalized Leslie matrices and diagnostic criteria (`analysis_leslie_criteria.jl`), and multivariate survey covariance (`analysis_empirical.jl`). |
+| [`src/visualization.jl`](src/visualization.jl) & [`src/visualization_panels.jl`](src/visualization_panels.jl) | Generates executive diagnostic figures, maturity ogives, stock-recruitment plots, and video animations via CairoMakie (`Figure` output). |
+| [`src/gui.jl`](src/gui.jl) | Provides interactive real-time 4-tab desktop steering GUI with reactive particle streaming, parameter steering, MPA exclusion editing, and macro-ecological model fitting via GLMakie (`launch_organism_gui`). |
+| [`src/web_dashboard.jl`](src/web_dashboard.jl) | Serves the browser-based Bonito 4-tab interactive dashboard (`launch_web_dashboard`) synchronized with `DashboardShared`, supporting live parameter steering, AOI selection, and MPA exclusion zones. |
 | [`scripts/fit_macro_models.jl`](../scripts/fit_macro_models.jl) | Post-hoc CLI fitting Schaefer and delay-difference macro models to saved simulation results — whole population and fishable component — with optional retrospective analysis and Mohn's ρ. |
-| [`notebooks/TethysBioNotes.jl`](../notebooks/TethysBioNotes.jl) | Pluto research notebook walking the model's life history, calibration, macro fitting and outputs through the `notebook_support.jl` widgets; `notebooks/README.md` covers launching it and running it headless. |
+| [`scripts/check_js_parity.jl`](../scripts/check_js_parity.jl) | Verifies scalar and array parameter parity between `configs/snowcrab.toml` and `agentsnowcrab/src/config/parameters.js`. |
+| [`notebooks/TethysBioNotes.jl`](../notebooks/TethysBioNotes.jl) | Pluto research notebook walking the model's life history, calibration, macro fitting and outputs through the `dashboard_widgets.jl` and `dashboard_plots.jl` interfaces. |
 
 ---
 
@@ -155,17 +174,21 @@ $$\log_{10}(\text{Fecundity}) = a + b \log_{10}(\text{size}) + \epsilon, \quad \
 
 Fecundity parameters follow empirical calibrations from Sainte-Marie (1993). For primiparous females producing their initial clutch, allometric coefficients are $a = -0.7229$, $b = 2.94$, and residual standard deviation $\sigma = 0.090$. For multiparous females producing second or subsequent broods, the coefficients are $a = 0.0158$, $b = 2.5811$, and $\sigma = 0.145$. Cuticular senescence attenuation is applied to multiparous females with shell age $\tau_{\text{shell}} > 3.0$ years, discounting expected fecundity by a factor of $1 - 0.08(\tau_{\text{shell}} - 3.0)$ down to a lower bound of 0.60.
 
-### 3.4 Bioenergetics and Kleiber Consumption
+### 3.4 Bioenergetics, Kleiber Consumption, and Mass-Conserving Ecdysis
 
-Daily energy balance is integrated through standard allometric metabolic consumption and Holling Type II intake:
+Daily energy balance is integrated in wet-mass-equivalent reserve units (g) through Kleiber allometric metabolic maintenance and a thermally modulated Holling Type II functional feeding response:
 
 $$\frac{dE}{dt} = \left( I_{\text{actual}} \cdot \alpha_{\text{assim}} \cdot (1 - \text{SDA}) \right) - C_{\text{maint}}$$
 
-$$C_{\text{maint}} = R_{\text{meta}} \cdot W^{0.75} \cdot \exp(0.08 T) \cdot \exp\left(-\frac{(T - T_{\text{opt}})^2}{2 \sigma_T^2}\right)$$
+$$r(T) = \exp\!\left[-\frac{E_a}{k_B}\left(\frac{1}{\max(270.0, T + 273.15)} - \frac{1}{T_{\text{ref}} + 273.15}\right)\right]$$
 
-$$I_{\text{actual}} = \min\left( R_{\text{intake}} \cdot \frac{F}{F + K_F} \cdot W^{0.75}, F \right)$$
+$$C_{\text{maint}} = R_{\text{meta}} \cdot W^{0.75} \cdot r(T)$$
 
-where $W$ is wet body mass in grams, $F$ is local forage concentration, $K_F$ is half-saturation food density, and $\text{SDA} = 0.15$ accounts for specific dynamic action.
+$$I_{\text{actual}} = \min\!\left( R_{\text{intake}} \cdot \frac{F}{F + K_F} \cdot W^{0.75} \cdot \exp\!\left(-\frac{(T - T_{\text{opt}})^2}{2 \sigma_T^2}\right),\; \frac{F}{\Delta t} \right)$$
+
+where $W$ is wet body mass in grams, $F$ is local forage stock, $K_F$ is half-saturation food density, $\text{SDA} = 0.15$ accounts for specific dynamic action, $E_a = 0.55\text{ eV}$ ($k_B = 8.617333262 \times 10^{-5}\text{ eV K}^{-1}$) is the Boltzmann-Arrhenius activation energy, and $T_{\text{ref}} = 3.0^\circ\text{C}$ is the reference bottom temperature.
+
+At ecdysis, structural tissue accretion $\Delta W = \max(0, W_{\text{post}} - W_{\text{pre}})$ is funded directly from the pre-molt energy reserve $E_{\text{pre}}$. When $E_{\text{pre}} < \Delta W$, post-molt target mass is constrained to $W_{\text{pre}} + \max(0, E_{\text{pre}})$ (subject to the minimum fractional carapace expansion floor `growth_min_expansion_*`), and the post-molt reserve is updated via $E_{\text{post}} = \max(0, \min(\kappa_{\text{ret}} E_{\text{pre}}, E_{\text{pre}} - \Delta W))$.
 
 ### 3.5 Natural Mortality Hazard Integration
 
@@ -173,17 +196,15 @@ Total daily natural mortality probability integrates baseline, predatory, physio
 
 $$Z_{\text{daily}} = \left( Z_{\text{base}} \cdot \mu_{\text{stage}} \right) + Z_{\text{pred}}(\text{size}) + Z_{\text{soft}}(\Delta t_{\text{molt}}) + Z_{\text{starve}}(E) + Z_{\text{thermal}}(T) + Z_{\text{senescence}}(\tau) + Z_{\text{cannibal}}$$
 
-The daily mortality hazard combines multiple independent ecological and physiological risks. Size-dependent predation risk declines exponentially with carapace size ($Z_{\text{pred}} = \frac{0.15}{365} \exp(-0.03 \max(0, \text{size} - 5.0))$). Soft-shell post-molt vulnerability decays exponentially following ecdysis ($Z_{\text{soft}} = \frac{0.12}{365} \exp(-\Delta t_{\text{molt}} / 15.0)$). Starvation risk escalates when energy reserves become negative ($Z_{\text{starve}} = \frac{0.20}{365} (1 - \exp(E / (0.05 W)))$ for $E < 0$). Thermal stress mortality increases superlinearly when ambient temperature exceeds critical thresholds ($Z_{\text{thermal}} = \frac{0.05}{365} (T - T_{\text{crit}})^{1.5}$ for $T > T_{\text{crit}}$). Adult senescence accelerates with post-terminal shell age ($Z_{\text{senescence}} = \frac{0.08}{365} \exp(0.80 (\tau - \tau_{\text{thresh}}))$ for $\tau > \tau_{\text{thresh}}$).
+The daily mortality hazard combines multiple independent ecological and physiological risks. Stage-specific baseline mortality is multiplied by the maximum of global and $C^0$-interpolated local $B \times B$ tile crowding feedback $1 + (D_{\text{measured}} / K_{\text{density}})^{\gamma}$ for empirically measured crabs ($\text{stage} \ge 11$ or mature). Size-dependent predation risk declines exponentially with carapace size ($Z_{\text{pred}} = \frac{0.05}{365} \exp(-0.03 \max(0, \text{size} - 5.0))$). Soft-shell post-molt vulnerability decays exponentially following ecdysis ($Z_{\text{soft}} = \frac{0.12}{365} \exp(-\Delta t_{\text{molt}} / 15.0)$). Starvation risk escalates when energy reserves become negative ($Z_{\text{starve}} = \frac{0.20}{365} (1 - \exp(E / (0.05 W)))$ for $E < 0$). Thermal stress mortality increases superlinearly when ambient temperature exceeds critical thresholds ($Z_{\text{thermal}} = \frac{0.05}{365} (T - T_{\text{crit}})^{1.5}$ for $T > T_{\text{crit}}$). Adult senescence accelerates with post-terminal shell age ($Z_{\text{senescence}} = \frac{0.05}{365} \exp(0.80 (\tau - \tau_{\text{thresh}}))$ for $\tau > \tau_{\text{thresh}}$).
 
 ### 3.6 Pelagic Larval Ontogeny, Thermal Viability, and Developmental Gates
 
-Pre-recruit cohorts develop through discrete pelagic instars (egg, Zoea I, Zoea II, and Megalopa) before benthic metamorphosis and settlement (Instar 1 juvenile). In accordance with empirical rearing and southern Gulf of St. Lawrence field observations (Ouellet & Sainte-Marie 2018):
+Pre-recruit cohorts develop through discrete pelagic instars (egg, Zoea I, Zoea II, and Megalopa) before benthic metamorphosis and settlement (Instar 1 juvenile). In accordance with empirical rearing and southern Gulf of St. Lawrence field observations (Ouellet & Sainte-Marie 2018), physiological progress across both pelagic cohorts and benthic instars is driven by Boltzmann-Arrhenius physiological degree-day accumulation anchored at $(T_{\text{ref}} - T_0)$ at $T_{\text{ref}} = 3.0^\circ\text{C}$ and $T_0 = -1.5^\circ\text{C}$:
 
-Pre-recruit development across pelagic instars (egg, Zoea I, Zoea II, and Megalopa) prior to benthic metamorphosis follows empirical laboratory and field calibrations from Ouellet and Sainte-Marie (2018). Physiological progress is driven by thermal degree-day accumulation:
+$$\Delta \text{DD}_t = (T_{\text{ref}} - T_0) \cdot r(T_t) \, \Delta t, \quad T_{\text{ref}} = 3.0^\circ\text{C},\; T_0 = -1.5^\circ\text{C}$$
 
-$$\Delta \text{DD}_t = \max(0.0, T_t - T_0) \Delta t, \quad T_0 = -1.5^\circ\text{C}$$
-
-Transition between successive zoeal and megalopal stages requires approximately 270 degree-days (spanning 225 to 350 degree-days across ambient temperatures of 2.8 to 7.8°C), subject to minimum stage durations of 36, 36, and 42 days for Zoea I, Zoea II, and Megalopa, bringing cumulative pelagic development to approximately 800 degree-days.
+This formulation equals $4.5^\circ\text{C}\cdot\text{d/day}$ at $T = 3.0^\circ\text{C}$ while remaining smooth and strictly positive across sub-zero Cold Intermediate Layer waters. Transition between successive zoeal and megalopal stages requires 270 degree-days per stage, subject to minimum stage durations of 36, 36, and 42 days for Zoea I, Zoea II, and Megalopa.
 
 Pelagic larval survival follows a concave thermal tolerance response centered at optimal temperature $T_{\text{opt}} = 11.0^\circ\text{C}$ with bandwidth $\sigma_T = 3.5^\circ\text{C}$:
 
@@ -252,7 +273,7 @@ Reproducibility across simulation runs requires explicit activation order specif
 
 Population stability requires satisfying specific analytical bounds during model initialization. Benthic carrying capacity $K$ (`environment.benthic_carrying_capacity`) must strictly exceed initial seeded abundance $N$. The crowding feedback multiplier $1 + (N / K)^\gamma$ scales all individual mortality hazards directly; when initial abundance exceeds $K$, the multiplier escalates rapidly, causing artificial immediate population extinction. The model constructor verifies this condition and issues a warning if initial abundance exceeds capacity.
 
-Morphometric size expansion is constrained by sex-specific asymptotic limits (`species.max_size_male`, `species.max_size_female`). Because empirical Hiatt log-scale slopes slightly exceed unity, unconstrained growth increments would compound exponentially across successive ecdyses. Imposing an upper ceiling guarantees that simulated sizes remain within physiological limits. Similarly, the stage-specific lower size curve incorporates saturating exponential decay toward the asymptotic boundary ($\ln S(\iota) = \ln L_\infty + (\ln S_0 - \ln L_\infty) \exp(-\kappa (\iota - \iota_0))$), preventing unbounded size projections across higher instars. Commercial exploitation remains completely deactivated when `fishery.fishing_probability_daily` is set to zero, ensuring that unexploited baseline populations grow until regulated naturally by density-dependent carrying capacity feedbacks.
+Morphometric size expansion is constrained by sex-specific asymptotic limits (`species.max_size_male`, `species.max_size_female`). Because empirical Hiatt log-scale slopes slightly exceed unity, unconstrained growth increments would compound exponentially across successive ecdyses. Imposing an upper ceiling guarantees that simulated sizes remain within physiological limits. Similarly, the stage-specific lower size curve incorporates saturating exponential decay toward the asymptotic boundary ($\ln S(\iota) = \ln L_\infty + (\ln S_0 - \ln L_\infty) \exp(-\kappa (\iota - \iota_0))$), preventing unbounded size projections across higher instars. Commercial exploitation remains deactivated when `fishery.fishing_probability_daily` and `fishery.fishing_harvest_rate_annual` are zero, so unexploited baseline populations are regulated solely by density-dependent carrying capacity.
 
 ---
 
@@ -461,15 +482,17 @@ Inline predicates for demographic filtering:
 
 ### 6.4 Organism Dynamics & Bioenergetics (`src/organism_dynamics.jl`)
 
-- `calculate_energy_change(temp, food, size; params=IBMParameters(), mass=nothing)`: Net energy change $\frac{dE}{dt}$ and actual forage intake via Kleiber metabolic scaling ($W^{0.75}$) and a Holling Type II functional response. When `mass=nothing` the mass used is the male immature allometry at the given size; pass `mass` explicitly for sex-correct scaling.
+- `arrhenius_rate(T_celsius; Ea_eV=0.55, T_ref_C=3.0)` / `arrhenius_hatch_rate(T_celsius; Ea_eV=0.55, T_ref_C=3.0)`: Dimensionless Boltzmann-Arrhenius physiological rate factor relative to `T_ref_C`.
+- `arrhenius_degree_day_increment(temp, dt=1.0; params=IBMParameters())`: Physiological degree-day increment $(T_{\text{ref}} - T_0) \cdot r(T) \, \Delta t$ anchored at $4.5^\circ\text{C}\cdot\text{d/day}$ at $T_{\text{ref}} = 3.0^\circ\text{C}$.
+- `calculate_energy_change(temp, food, size; params=IBMParameters(), mass=nothing, dt=1.0)`: Net energy change $\frac{dE}{dt}$ and actual forage intake via Kleiber metabolic scaling ($W^{0.75}$) modulated by `arrhenius_rate(temp)` and a Holling Type II functional response. When `mass=nothing` the mass used is the sex-averaged immature allometry at the given size; pass `mass` explicitly for individual scaling.
 - `calculate_energy_change(org::Organism, temp, food; params=IBMParameters())`: Agent-level method using the organism's stored mass.
 - `molt_probability(org, current_temp, current_time=0.0; params=IBMParameters())`: Daily ecdysis probability from intermolt days, degree-days, energy reserves and temperature; zero for mature animals or when `toggles.use_molting` is false.
 - `check_molt_conditions(org, current_temp, current_time=0.0; params=IBMParameters(), rng=nothing)`: Bernoulli draw on the daily molt probability.
-- `perform_molt!(org, current_time, temp=nothing; params=IBMParameters(), rng=Random.default_rng())`: Executes ecdysis — advances the stage, evaluates the maturity transition, resamples size and mass from the stage band, and resets degree-days and shell age.
-- `calculate_mortality_probability(org, temp, local_density, current_time; params=IBMParameters(), density_feedback=1.0, on_clamp=nothing)`: Aggregate daily hazard combining stage-dependent baseline natural mortality, senescence (restricted to terminally molted adults, evaluated on unfloored post-terminal shell age), thermal stress, starvation, and the density term passed in `density_feedback`. `on_clamp` observes each hazard-cap clamp event.
+- `perform_molt!(org, current_time, temp=nothing; params=IBMParameters(), rng=Random.default_rng())`: Executes mass-conserving ecdysis — advances the stage, evaluates the maturity transition, predicts post-molt size and wet mass constrained by available energy reserve ($\Delta W \le E_{\text{pre}}$), deducts $\Delta W$ from `energy_reserve`, and resets degree-days and shell age.
+- `calculate_mortality_probability(org, temp, local_density, current_time; params=IBMParameters(), density_feedback=1.0, on_clamp=nothing)`: Evaluates competing-risks mortality over `params.simulation.dt` ($1 - \exp(-H_{\text{total}} \Delta t)$ partitioned proportionally across causes) from stage-dependent baseline natural mortality, senescence (restricted to terminally molted adults, evaluated on unfloored post-terminal shell age), thermal stress, starvation, and the maximum of global and $C^0$-interpolated local $B \times B$ crowding feedback.
 - `shell_condition(org, current_time; params=IBMParameters())`: Days since the last ecdysis translated into shell-condition categories 1-5 over `organism.shell_condition_days`.
-- `step_aggregate_groups!(model; behavior=get(abmproperties(model), :species_behavior, default_species_behavior()))`: Advances the pre-individuation aggregate cohorts (stages `FIRST_COHORT_STAGE` through `juvenile_max_stage - 1`) through survival, growth and transition hazards, then individuates the terminal cohort into `Organism` agents at `juvenile_max_stage` with a 1:1 sex split.
-- `organism_disperse!(org, model; rng=abmrng(model))`: Spatial movement gated on `use_movement` / `use_directed_movement`, toward thermal and forage habitat gradients under the softmax temperature.
+- `step_aggregate_groups!(model; behavior=get(abmproperties(model), :species_behavior, default_species_behavior()))`: Advances the pre-individuation aggregate cohorts (stages `FIRST_COHORT_STAGE` through `juvenile_max_stage - 1`) through survival, growth and transition hazards, merges cohorts sharing a `(stage, cell_x, cell_y, dd_bin)` developmental quantum ($25^\circ\text{C}\cdot\text{d}$), and individuates the terminal cohort into `Organism` agents at `juvenile_max_stage` with a 1:1 sex split.
+- `organism_disperse!(org, model; rng=abmrng(model))`: Spatial movement across the 9-point Moore stencil gated on `use_movement` / `use_directed_movement`, combining habitat suitability, Gaussian thermal preference, hyperbolic forage saturation, and $C^0$ local crowding escape under softmax selection, with 8-direction longer-range escape probes from inhospitable cells.
 
 ---
 
@@ -553,12 +576,9 @@ CairoMakie throughout:
 
 ---
 
-### 6.9 Interactive GUI Dashboard (`src/gui.jl`)
+### 6.9 Interactive Dashboards (`src/gui.jl`, `src/web_dashboard.jl`, `src/dashboard_shared.jl`)
 
-- `launch_organism_gui(; display_window=true, config_path="")`: Launches the interactive GLMakie dashboards (control & dynamics, demographics & macro models, process functions). A `config_path` naming a readable TOML seeds the initial state from that configuration instead of struct defaults.
-- `launch_organism_gui(config::Dict{Symbol, Any}; display_window=true)`: Variant taking an already-loaded configuration dictionary.
-- `IBMGuiState`: Reactive container managing simulation state, model stepping and `Observables` signals.
-- `step_gui_simulation!(state::IBMGuiState, days::Float64)`: Advances the model and notifies subscribers.
+Interactive exploration is provided through two synchronized interfaces built on shared AOI, stage-distribution, and TOML scenario-export utilities in `DashboardShared` (`export_scenario_toml`, `DEFAULT_STAGE_DISTRIBUTION`, `map_stage_distribution_to_cohorts`). For desktop sessions, `launch_organism_gui(; display_window=true, config_path="")` (with a `config::Dict{Symbol, Any}` overload) opens the GLMakie interface managed by `IBMGuiState` and stepped via `step_gui_simulation!(state, days)`, supporting live parameter steering, spatial MPA exclusion editing, and macro-model refitting. For browser sessions, `WebDashboard.launch_web_dashboard` serves a Bonito interface backed by the same scenario parameters and MPA exclusion-zone state.
 
 ---
 
@@ -576,15 +596,11 @@ API.
 
 ### 7.1 Life History Sequence and Developmental Indexing
 
-The simulation architecture maintains structural consistency across developmental phases. During the egg and brood phase (Stage 0), embryos are brooded upon the pleopods of mature females, recorded in `Organism.egg_count`. Thermal incubation follows a power-law relationship:
+The simulation architecture maintains structural consistency across developmental phases. During the egg and brood phase (Stage 0), embryos are brooded upon the pleopods of mature females, recorded in `Organism.egg_count`. Incubation and seasonal larval emergence (`sample_seasonal_hatch_day`) are parameterized by the site's annual-mean benthic temperature $\bar{T}_{\text{bed}}$ through the Boltzmann-Arrhenius developmental rate factor $r(\bar{T}_{\text{bed}})$ ($E_a = 0.55\text{ eV}$, $T_{\text{ref}} = 3.0^\circ\text{C}$, $Q_{10} \approx 2.34$). Expected maturation duration $\tau_{\text{mat}} = \tau_{\text{base}} / r(\bar{T}_{\text{bed}})$ governs the probability of biennial (2-year) versus annual (1-year) brooding via $p_{\text{biennial}} = \text{clamp}((\tau_{\text{mat}} - 365) / 100, 0, 1)$, while within-season emergence day is drawn via inverse-CDF sampling from a Normal distribution $\mathcal{N}(\mu_{\text{doy}}, \sigma_{\text{hatch}}^2)$ truncated to the spring hatch window $[d_{\text{start}}, d_{\text{end}}] = [1, 120]$ (Jan 1 – Apr 30), with $\mu_{\text{doy}} = \text{clamp}(d_{\text{peak,ref}} / r(\bar{T}_{\text{bed}}), d_{\text{start}} + 10, d_{\text{end}} - 10)$. Eggs remain attached to maternal pleopods until hatching into Zoea I (Stage 1), preserving spring cohort coherence across heterogeneous shelf thermal regimes.
 
-$$\tau_{\text{brood}} = \tau_{\text{base}} \cdot \left(\frac{T_{\text{ref}}}{\max(T_{\text{floor}}, T)}\right)^{\theta}$$
+The pelagic larval phase spans Zoea I (Stage 1), Zoea II (Stage 2), and Megalopa (Stage 3). Progression is governed by `intermolt_days_larval` ($[0, 36, 36, 42]$ days) and `degree_days_larval` ($[0, 270, 270, 270]$ Arrhenius physiological degree-days), reflecting empirical larval development (Ouellet and Sainte-Marie 2018, Incze et al. 1987). Larval survival follows a parabolic temperature response centered at $T_{\text{opt}} = 11.0^\circ\text{C}$ ($\sigma = 3.5^\circ\text{C}$). Larvae that exceed 84 days without molting face an escalating over-age mortality hazard.
 
-Eggs are restricted to maternal pleopod brooding and cannot exist as unattached cohort objects, preventing premature mixing with free-swimming larvae.
-
-The pelagic larval phase spans Zoea I (Stage 1), Zoea II (Stage 2), and Megalopa (Stage 3). Progression is governed by `intermolt_days_larval` ($[0, 36, 36, 42]$ days) and `degree_days_larval` ($[0, 270, 270, 270]$ degree-days above $T_0 = -1.5^\circ\text{C}$), reflecting empirical larval development (Ouellet and Sainte-Marie 2018, Incze et al. 1987). Larval survival follows a parabolic temperature response centered at $T_{\text{opt}} = 11.0^\circ\text{C}$ ($\sigma = 3.5^\circ\text{C}$). Larvae that exceed 84 days without molting face an escalating over-age mortality hazard.
-
-Benthic juvenile cohorts (Stages 4 through 11, corresponding to benthic instars 1 through 8) advance through semi-annual molts for early instars (182.5 days for instars 1 to 4) and annual molts thereafter (365 days for instars 5 and older). These cohorts are tracked collectively as `AggregateGroup` instances through stage 11 (`juvenile_max_stage - 1`). Instar transitions follow a cumulative Poisson distribution evaluated over accumulated degree-days:
+Benthic juvenile cohorts (Stages 4 through 11, corresponding to benthic instars 1 through 8) advance through semi-annual molts for early instars (182.5 days for instars 1 to 4) and annual molts thereafter (365 days for instars 5 and older). These cohorts are tracked collectively as `AggregateGroup` instances through stage 11 (`juvenile_max_stage - 1`), keyed during cohort merging by `(stage, cell_x, cell_y, dd_bin)` in $25^\circ\text{C}\cdot\text{d}$ developmental increments so sub-cohorts hatching at different points in the Jan–Apr window remain developmentally distinct. Instar transitions follow a cumulative Poisson distribution evaluated over accumulated degree-days:
 
 $$h(\text{DD}) = h_0 \cdot \text{CDF}(\text{Poisson}(\text{DD}_{\text{req}}), \text{DD}_{\text{acc}})$$
 
@@ -594,9 +610,9 @@ Upon reaching stage 12 (`juvenile_max_stage`), aggregate cohorts individuate int
 
 ### 7.2 Bioenergetic Dynamics and Metabolic Budgets
 
-Individual bioenergetic budgets are formulated through Kleiber allometric scaling ($M^{0.75}$) to represent standard basal metabolic requirements. Thermal sensitivity is modeled via $e^{0.08 T} \times \exp(-(T - T_{\text{opt}})^2 / (2\sigma^2))$ with optimum temperature $T_{\text{opt}} = 3.0^\circ\text{C}$ and breadth $\sigma = 2.5^\circ\text{C}$, matching observed physiological performance in cold intermediate layer waters.
+Individual bioenergetic budgets are formulated in wet-mass-equivalent reserve units (g) through Kleiber allometric scaling ($M^{0.75}$). Basal metabolic maintenance scales with the Boltzmann-Arrhenius factor $r(T; E_a = 0.55\text{ eV}, T_{\text{ref}} = 3.0^\circ\text{C})$, while foraging intake is modulated by a Gaussian thermal performance envelope $\exp(-(T - T_{\text{opt}})^2 / (2\sigma^2))$ centered at $T_{\text{opt}} = 3.0^\circ\text{C}$ with breadth $\sigma = 2.5^\circ\text{C}$, matching observed physiological performance in cold intermediate layer waters.
 
-Forage ingestion follows a Holling Type II functional response scaled by assimilation efficiency ($\eta = 0.75$), with specific dynamic action ($\text{SDA} = 0.15$) deducted before assimilated energy is added to storage reserves. Ecdysis is permitted only when energetic reserves satisfy the size-dependent requirement $\max(E_{\text{floor}}, E_{\text{slope}} \cdot CW)$. Following ecdysis, residual surplus reserves are discounted to a retention fraction of 0.10, preventing artificial metabolic accumulation.
+Forage ingestion follows a Holling Type II functional response scaled by assimilation efficiency ($\eta = 0.75$), with specific dynamic action ($\text{SDA} = 0.15$) deducted before assimilated energy is added to storage reserves. Ecdysis is permitted only when energetic reserves satisfy the size-dependent requirement $\max(E_{\text{floor}}, E_{\text{slope}} \cdot CW)$. At ecdysis, somatic wet-mass accretion $\Delta W = \max(0, W_{\text{post}} - W_{\text{pre}})$ is deducted directly from the pre-molt energy reserve $E_{\text{pre}}$ (capping $W_{\text{post}} \le W_{\text{pre}} + \max(0, E_{\text{pre}})$ when reserves are limiting), and any remaining surplus is bounded by the retention ceiling `molt_energy_retention` ($0.10 E_{\text{pre}}$) to account for exuvial shedding and osmotic work.
 
 ### 7.3 Maturation, Senescence, and Terminal Molt
 
@@ -608,7 +624,7 @@ avoiding artificial step-function artifacts across annual boundaries.
 
 Upon reaching morphometric maturity, individuals undergo their terminal molt; females cease ecdysial growth upon maturity or reaching terminal stage 16, while males cease growth at maturity or stage 19. Adult senescence is restricted strictly to terminally molted individuals and is governed by unfloored post-terminal shell age ($t - t_{\text{terminal}}$) rather than total chronological age, preventing immature crabs from experiencing senescence penalties.
 
-### 7.4 Comprehensive Parameter Inventory & Utilization Audit
+### 7.4 Parameter Inventory & Utilization Audit
 
 | Section | Parameter | Default | Biological Role & Operational Mechanism | Used In Code |
 | :--- | :--- | :--- | :--- | :--- |
@@ -635,14 +651,14 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `initial_age_first_stage`| `3.0` | Stage offset for initial age assignment. | `simulation.jl` |
 | | `initial_age_jitter_days`| `90.0` | Uniform random jitter applied to seeded individual age. | `simulation.jl` |
 | | `initial_degree_days_min/max`| `50.0`, `300.0`| Range of pre-ecdysial degree-days assigned to seeded agents. | `simulation.jl` |
-| **`[environment]`** | `temp_offset` | `0.0` | Additive temperature control: bottom-water mean in synthetic mode, anomaly on top of the hydrographic mean in local environmental mode (°C). Legacy `temp_base` remains an accepted alias. | `simulation.jl`, `cli.jl`, `gui.jl` |
-| | `temp_multiplier` | `1.0` | Multiplicative temperature control: seasonal oscillation amplitude in synthetic mode; scales anomalies. Legacy `temp_amplitude` remains an accepted alias. | `simulation.jl`, `cli.jl`, `gui.jl` |
-| | `temp_noise_sd` | `0.5` | Spatial standard deviation of environmental temperature noise. | `simulation.jl` |
-| | `temp_base_degreedays` | `-1.5` | Threshold temperature $T_0$ (°C) below which degree-days do not accrue. | `organism_dynamics.jl`, `simulation.jl` |
-| | `food_max` | `10.0` | Carrying capacity ceiling on local benthic food density. | `simulation.jl` |
-| | `food_replenishment_rate`| `0.1` | Daily linear food renewal rate ($d^{-1}$). | `simulation.jl` |
-| | `benthic_carrying_capacity`| `12000.0` | Total benthic capacity ($K$) across the entire grid for crowding feedback. | `organism_dynamics.jl`, `simulation.jl` |
-| | `benthic_carrying_capacity_exponent`| `2.0` | Nonlinearity exponent in $(N/K)^p$ mortality feedback. | `organism_dynamics.jl`, `simulation.jl` |
+| **`[environment]`** | `temp_offset` | `0.0` | Additive temperature control: bottom-water mean in synthetic mode, anomaly on top of the hydrographic mean in local environmental mode (°C). | `simulation.jl`, `simulation_step.jl`, `cli.jl`, `gui.jl` |
+| | `temp_multiplier` | `1.0` | Multiplicative temperature control: seasonal oscillation amplitude in synthetic mode; scales seasonal anomalies. | `simulation.jl`, `simulation_step.jl`, `cli.jl`, `gui.jl` |
+| | `temp_base_degreedays` | `-1.5` | Baseline temperature $T_0$ (°C) anchoring reference daily degree-days $(T_{\text{ref}} - T_0)$ in `arrhenius_degree_day_increment`. | `species.jl`, `organism_dynamics.jl`, `simulation_step.jl` |
+| | `food_max` | `10.0` | Carrying capacity ceiling on local benthic food density. | `simulation.jl`, `simulation_step.jl` |
+| | `food_replenishment_rate`| `0.1` | Daily food renewal rate ($d^{-1}$). | `simulation_step.jl` |
+| | `benthic_carrying_capacity_density`| `6000.0` | Benthic carrying capacity density (No./km²) for empirically measured instars ($\text{stage} \ge 11$ or mature). | `organism_dynamics.jl`, `simulation_step.jl` |
+| | `benthic_carrying_capacity_exponent`| `2.0` | Nonlinearity exponent in $(N/K)^p$ global and local crowding feedback. | `organism_dynamics.jl`, `simulation_step.jl` |
+| | `local_crowding_box_size`| `0` | Coarse $B \times B$ tile side length in cells for localized $C^0$ bilinear crowding (`0` uses $\text{round}(\min(nx, ny)/5)$). | `simulation_step.jl` |
 | | `half_saturation_food` | `2.0` | Forage concentration where intake is at 50% saturation. | `organism_dynamics.jl`, `simulation.jl` |
 | | `assimilation_efficiency`| `0.75` | Gross energetic assimilation fraction from ingested food. | `organism_dynamics.jl` |
 | | `habitat_quality_mean/sd`| `0.5`, `0.1` | Gaussian background parameters for habitat suitability index (HSI). | `simulation.jl` |
@@ -665,10 +681,9 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `geodata_store_dir` | `"data/environmental"` | Project-local environmental data directory written by `assimilate_environmental_inputs`. | `simulation.jl`, `assimilation.jl` |
 | **`[organism]`** | `max_stage_male/female` | `19`, `16` | Terminal developmental stage ceilings (instar 16 and 13 + 3 pelagic). | `types.jl`, `organism_dynamics.jl`, `simulation.jl` |
 | | `stage_labels` | Vector | Consistent plot and axis labels across the full life cycle. | `types.jl`, `gui.jl`, `visualization.jl` |
-| | `metabolic_rate_base` | `0.01` | Basal metabolic scaling coefficient. | `organism_dynamics.jl` |
+| | `metabolic_rate_base` | `0.01` | Basal metabolic scaling coefficient at reference temperature `hatch_temp_ref` (3.0 °C). | `organism_dynamics.jl` |
 | | `intake_rate_base` | `0.05` | Maximum daily ingestion rate coefficient. | `organism_dynamics.jl` |
 | | `metabolic_mass_exponent`| `0.75` | Kleiber allometric scaling exponent on body mass. | `organism_dynamics.jl` |
-| | `metabolic_temperature_coefficient`| `0.08` | Exponential thermal sensitivity factor for metabolism. | `organism_dynamics.jl` |
 | | `metabolic_optimal_temperature`| `3.0` | Thermal optimum for energetic scope (°C). | `organism_dynamics.jl` |
 | | `metabolic_optimal_sigma`| `2.5` | Thermal breadth for metabolic performance curve. | `organism_dynamics.jl` |
 | | `specific_dynamic_action`| `0.15` | Respiratory loss fraction due to ingestion and digestion. | `organism_dynamics.jl` |
@@ -695,11 +710,12 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `mating_size_weight_exponent`| `2.0` | Exponent favoring larger males during female partner selection. | `species.jl` |
 | | `sperm_stores_legal/sublegal`| `3`, `2` | Clutches stored in spermatheca based on sire size legality. | `species.jl` |
 | | `minimum_clutch_size` | `1000` | Lower bound on extruded clutch size. | `species.jl` |
-| | `brood_temperature_floor`| `1.0` | Minimum temperature floor preventing divergence in incubation scaling. | `species.jl` |
-| | `brood_duration_base` | `365.0` | Nominal egg incubation duration (days) at $T_{\text{ref}}$. | `species.jl` |
-| | `brood_temperature_reference`| `5.0` | Reference temperature for egg incubation scaling (°C). | `species.jl` |
-| | `brood_temperature_exponent`| `0.30` | Power-law exponent for thermal acceleration of embryo development. | `species.jl` |
-| | `brood_duration_sd` | `5.0` | Gaussian noise SD (days) added to hatch timing. | `species.jl` |
+| | `brood_duration_base` | `365.0` | Base egg incubation duration (days) at `hatch_temp_ref`, scaled by `arrhenius_hatch_rate` to govern annual vs. biennial brooding. | `species.jl` |
+| | `hatch_window_start/end` | `1.0`, `120.0` | Day-of-year bounds (Jan 1 – Apr 30) of the seasonal spring larval emergence window. | `species.jl` |
+| | `hatch_peak_ref_doy` | `60.0` | Modal hatch day-of-year (Mar 1) at `hatch_temp_ref`. | `species.jl` |
+| | `hatch_sd_days` | `20.0` | Seasonal dispersion (days) of the truncated Normal hatch hazard within the spring window. | `species.jl` |
+| | `hatch_arrhenius_ea_ev` | `0.55` | Boltzmann-Arrhenius activation energy (eV; $Q_{10} \approx 2.34$) for brooding, degree-days, and basal metabolism. | `species.jl`, `organism_dynamics.jl` |
+| | `hatch_temp_ref` | `3.0` | Reference benthic temperature (°C) where `arrhenius_rate` equals 1.0. | `species.jl`, `organism_dynamics.jl` |
 | | `molt_season_min_stage` | `13` | Lowest stage constrained by the seasonal molt gate (instars 10+). | `organism_dynamics.jl` |
 | | `molt_thermal_onset/bandwidth`| `10.0`, `3.0` | Parameters for thermal inhibition of ecdysis above 10.0°C. | `organism_dynamics.jl` |
 | **`[mortality]`** | `hazard_cap` | `1.0` | Maximum cap on daily individual mortality hazard. | `organism_dynamics.jl` |

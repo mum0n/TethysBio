@@ -100,7 +100,20 @@ Whether the store holds the monthly hydrography this run needs. A single explici
 is enough for a run that uses one; a run with `temperature_month = 0` uses all twelve, so all
 twelve must be there.
 """
+function _env_with_month(env::EnvironmentParams, month::Int)
+    return EnvironmentParams(;
+        (f => (f === :temperature_month ? month : getfield(env, f))
+         for f in fieldnames(EnvironmentParams))...
+    )
+end
+
 function _hydrography_present(store::AbstractString, env_params::EnvironmentParams)
+    if env_params.temperature_month == 0
+        return all(
+            m -> local_hydrography_path(_env_with_month(env_params, m), store) !== nothing,
+            1:12
+        )
+    end
     return local_hydrography_path(env_params, store) !== nothing
 end
 
@@ -144,8 +157,9 @@ function assimilate_environmental_inputs(env_params::EnvironmentParams;
     end
 
     # -- hydrography -----------------------------------------------------------
+    hydro_present = _hydrography_present(store, env_params)
     hydro_target = local_hydrography_path(env_params, store)
-    if force || hydro_target === nothing
+    if force || !hydro_present
         hydro_target = fetch_local_hydrography!(
             env_params, store; force = force, verbose = verbose
         )
@@ -154,6 +168,9 @@ function assimilate_environmental_inputs(env_params::EnvironmentParams;
         push!(skipped, "hydrography")
         verbose && println("  [assimilate] hydrography: already in the store, skipped")
     end
+
+    months_recorded = env_params.temperature_month == 0 ?
+        collect(1:12) : [env_params.temperature_month]
 
     manifest = Dict{String, Any}(
         "assimilated_utc" => string(now(Dates.UTC)),
@@ -164,7 +181,7 @@ function assimilate_environmental_inputs(env_params::EnvironmentParams;
             Dict("role" => "bathymetry", "product" => env_params.bathymetry_source,
                  "where" => bathy_target),
             Dict("role" => "hydrography", "product" => string(temp_src),
-                 "where" => hydro_target, "months" => [env_params.temperature_month],
+                 "where" => something(hydro_target, store), "months" => months_recorded,
                  "domain" => Dict("lon" => [lon_range[1], lon_range[2]],
                                   "lat" => [lat_range[1], lat_range[2]])),
 
@@ -188,11 +205,126 @@ field for the configured month, and `monthly` the twelve-month series. Calling t
 `assimilate_environmental_inputs` is the reader side of the same contract: one directory, and
 no knowledge of where any product was published.
 """
-function read_assimilated_environment(env_params::EnvironmentParams)
+function read_assimilated_environment(
+    env_params::EnvironmentParams;
+    grid::Tuple{Int, Int} = (100, 100)
+)
     # `build_geodata_environmental_fields` already falls back to the providers
     # (`load_dataset`) when an assimilated artefact is absent, so a missing store is not
-    # fatal: it is fetched on demand. The strict presence check that used to
-    # live here made the reader fail immediately after `assimilate_environmental_inputs`
-    # for hydrography, because the two disagreed on the store's layout (see C2).
-    return build_geodata_environmental_fields(env_params, (env_params.grid_nx, env_params.grid_ny))
+    # fatal: it is fetched on demand.
+    return build_geodata_environmental_fields(env_params, grid)
+end
+
+# -----------------------------------------------------------------------------
+#  Movement parameterization assimilation from TethysPath store
+# -----------------------------------------------------------------------------
+
+"""
+    movement_store_dir(; store_dir = nothing) -> String
+
+Resolve the `TethysPath` lakehouse store directory using Tethys lakehouse conventions
+(`TETHYS_LAKEHOUSE`, `MOVEMENT_STORE_ROOT`, `GEODATA_LAKEHOUSE`, or `Tethys.lakehouse_dir("TethysPath")`).
+"""
+function movement_store_dir(; store_dir::Union{Nothing, AbstractString} = nothing)::String
+    if !isnothing(store_dir) && !isempty(strip(store_dir))
+        return abspath(store_dir)
+    end
+    override = get(ENV, "TETHYS_LAKEHOUSE",
+                   get(ENV, "MOVEMENT_STORE_ROOT", get(ENV, "GEODATA_LAKEHOUSE", "")))
+    if !isempty(override)
+        return isdir(joinpath(override, "TethysPath")) ?
+               abspath(joinpath(override, "TethysPath")) : abspath(override)
+    end
+    return Tethys.lakehouse_dir("TethysPath")
+end
+
+"""
+    read_assimilated_movement_stats(;
+        store_dir = movement_store_dir(),
+        filename = "movement_stats.toml"
+    ) -> Union{Dict{String, Any}, Nothing}
+
+Read the movement statistics artifact written by `TethysPath.write_tethysbio_movement_stats`
+if it is present in the `TethysPath` store, or return `nothing` when unavailable.
+"""
+function read_assimilated_movement_stats(;
+    store_dir::AbstractString = movement_store_dir(),
+    filename::AbstractString = "movement_stats.toml"
+)::Union{Dict{String, Any}, Nothing}
+    stats_path = joinpath(store_dir, filename)
+    isfile(stats_path) || return nothing
+    return TOML.parsefile(stats_path)
+end
+
+"""
+    assimilate_movement_parameters(
+        params::IBMParameters;
+        store_dir = movement_store_dir(),
+        filename = "movement_stats.toml",
+        verbose::Bool = true
+    ) -> IBMParameters
+
+Assimilate movement parameterization from a `TethysPath` lakehouse store into
+`IBMParameters` (`EnvironmentParams.max_move_m_per_year`,
+`EnvironmentParams.movement_softmax_temperature`, and `ProcessToggles.use_directed_movement`),
+if the store artifact is available.
+
+When the store or `movement_stats.toml` is absent, `params` is returned unchanged.
+"""
+function assimilate_movement_parameters(
+    params::IBMParameters;
+    store_dir::AbstractString = movement_store_dir(),
+    filename::AbstractString = "movement_stats.toml",
+    verbose::Bool = true
+)::IBMParameters
+    payload = read_assimilated_movement_stats(; store_dir = store_dir, filename = filename)
+    if isnothing(payload)
+        verbose && @info "No TethysPath movement store found at $(joinpath(store_dir, filename)); using configured movement defaults."
+        return params
+    end
+
+    tb = get(payload, "tethysbio_parameters", nothing)
+    tb isa AbstractDict || throw(ArgumentError(
+        "Malformed movement_stats.toml at $(joinpath(store_dir, filename)): missing [tethysbio_parameters] section."
+    ))
+
+    env_overrides = Dict{Symbol, Any}()
+    if haskey(tb, "max_move_m_per_year")
+        v = Float64(tb["max_move_m_per_year"])
+        (isfinite(v) && v >= 0.0) || throw(DomainError(
+            v, "Assimilated max_move_m_per_year must be finite and non-negative"
+        ))
+        env_overrides[:max_move_m_per_year] = v
+    end
+    if haskey(tb, "movement_softmax_temperature")
+        tau = Float64(tb["movement_softmax_temperature"])
+        (isfinite(tau) && tau > 0.0) || throw(DomainError(
+            tau, "Assimilated movement_softmax_temperature must be finite and positive"
+        ))
+        env_overrides[:movement_softmax_temperature] = tau
+    end
+
+    toggle_overrides = Dict{Symbol, Any}()
+    if haskey(tb, "use_directed_movement")
+        toggle_overrides[:use_directed_movement] = Bool(tb["use_directed_movement"])
+    end
+
+    new_env = isempty(env_overrides) ? params.environment :
+        EnvironmentParams(;
+            (f => get(env_overrides, f, getfield(params.environment, f))
+             for f in fieldnames(EnvironmentParams))...
+        )
+    new_toggles = isempty(toggle_overrides) ? params.toggles :
+        ProcessToggles(;
+            (f => get(toggle_overrides, f, getfield(params.toggles, f))
+             for f in fieldnames(ProcessToggles))...
+        )
+
+    verbose && @info "Assimilated TethysPath movement parameters from $(joinpath(store_dir, filename))" max_move_m_per_year=new_env.max_move_m_per_year movement_softmax_temperature=new_env.movement_softmax_temperature use_directed_movement=new_toggles.use_directed_movement
+
+    return IBMParameters(;
+        (f => (f === :environment ? new_env :
+               (f === :toggles ? new_toggles : getfield(params, f)))
+         for f in fieldnames(IBMParameters))...
+    )
 end

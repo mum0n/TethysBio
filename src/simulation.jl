@@ -90,7 +90,7 @@ end
     default_ibm_configuration()
 
 Return the default configuration dictionary for the organism IBM simulation,
-encompassing spatial grid geometry, runtime duration, environmental forcings,
+specifying spatial grid geometry, runtime duration, environmental forcings,
 bioenergetics, life-history phenology, fishery dynamics, process toggles, and
 output handling.
 
@@ -198,8 +198,6 @@ runtime_config_keys() = Set{Symbol}([
     :config_file,
     :species_config_file,
     :fishery_on,
-    :temp_base,
-    :temp_amplitude,
 ])
 
 """
@@ -279,27 +277,6 @@ function load_ibm_configuration(
         end
     end
 
-    # Grid dimensions have two spellings: a `grid` pair, which is the flat-config
-    # form consumed by `initialize_model`, and the `grid_nx`/`grid_ny` struct
-    # fields. Derive whichever spelling this file did not supply, so a species
-    # overlay that sets only `grid_nx`/`grid_ny` still takes effect.
-    if :grid in file_keys
-        grid_value = flat[:grid]
-        if isa(grid_value, AbstractVector)
-            flat[:grid] = (Int(grid_value[1]), Int(grid_value[2]))
-        end
-        if isa(flat[:grid], Tuple)
-            flat[:grid_nx] = Int(flat[:grid][1])
-            flat[:grid_ny] = Int(flat[:grid][2])
-        end
-    elseif (:grid_nx in file_keys) || (:grid_ny in file_keys)
-        nx = Int(get(flat, :grid_nx, 100))
-        ny = Int(get(flat, :grid_ny, 100))
-        flat[:grid_nx] = nx
-        flat[:grid_ny] = ny
-        flat[:grid] = (nx, ny)
-    end
-
     sync_grid_dimensions!(flat; explicit = file_keys)
 
     if haskey(flat, :unit) && !haskey(flat, :unit_meters)
@@ -316,20 +293,6 @@ function load_ibm_configuration(
             Int,
             sum(flat[:initial_female_cohort]) + sum(flat[:initial_male_cohort])
         )
-    end
-
-    # Normalize legacy thermal parameter names
-    if haskey(flat, :temp_base) && !haskey(flat, :temp_offset)
-        flat[:temp_offset] = flat[:temp_base]
-    end
-    if haskey(flat, :temp_amplitude) && !haskey(flat, :temp_multiplier)
-        flat[:temp_multiplier] = flat[:temp_amplitude]
-    end
-    if haskey(flat, :temp_offset) && !haskey(flat, :temp_base)
-        flat[:temp_base] = flat[:temp_offset]
-    end
-    if haskey(flat, :temp_multiplier) && !haskey(flat, :temp_amplitude)
-        flat[:temp_amplitude] = flat[:temp_multiplier]
     end
 
     # Report keys that will have no effect. Silently dropping them is how a
@@ -410,6 +373,68 @@ end
 Initialize an individual-based model loading base parameters from a TOML configuration
 file, with optional keyword argument overrides.
 """
+Base.@kwdef mutable struct ModelProperties{B<:SpeciesBehavior}
+    current_time::Float64 = 0.0
+    temperature_field::Matrix{Float64}
+    surface_temperature_field::Matrix{Float64}
+    depth_field::Matrix{Float64}
+    baseline_temperature_field::Matrix{Float64}
+    baseline_surface_temperature_field::Matrix{Float64}
+    food_availability_field::Matrix{Float64}
+    habitat_quality_field::Matrix{Float64}
+    monthly_bottom::Any = nothing
+    monthly_surface::Any = nothing
+    mean_bottom::Union{Nothing, Float64, Matrix{Float64}} = nothing
+    mean_surface::Union{Nothing, Float64, Matrix{Float64}} = nothing
+    mean_hsi::Union{Nothing, Float64, Matrix{Float64}} = nothing
+    dt::Float64 = 1.0
+    params::IBMParameters = IBMParameters()
+    total_eggs_spawned::Int = 0
+    annual_eggs_spawned::Float64 = 0.0
+    total_recruits_settled::Int = 0
+    total_catch_numbers::Int = 0
+    total_catch_biomass_kg::Float64 = 0.0
+    total_molts::Int = 0
+    deaths_predation::Int = 0
+    deaths_baseline::Int = 0
+    deaths_soft_shell::Int = 0
+    deaths_starvation::Int = 0
+    deaths_thermal::Int = 0
+    deaths_senescence::Int = 0
+    deaths_cannibalism::Int = 0
+    deaths_fishery::Int = 0
+    n_benthic_organisms::Int = 0
+    n_mature_males::Int = 0
+    n_mature_females::Int = 0
+    n_legal_males::Int = 0
+    clutch_recruitment_records::DataFrame = DataFrame(
+        hatch_time = Float64[],
+        mother_size = Float64[],
+        mother_mass = Float64[],
+        egg_count = Int[],
+        recruits_settled = Int[],
+        density_feedback = Float64[]
+    )
+    aggregate_populations::AggregatePopulations = AggregatePopulations()
+    species_behavior::B = default_species_behavior()
+    day_of_year::Float64 = 0.0
+    day_of_year_time::Float64 = 0.0
+    step_callback::Any = nothing
+    scheduler::Any = nothing
+    seeded_activation_order::Bool = true
+    density_feedback::Float64 = 1.0
+    no_take_line::Int = 0
+    exclusion_boxes::Vector{ExclusionBox} = ExclusionBox[]
+    crowding_ratios::Matrix{Float64} = zeros(Float64, 1, 1)
+    crowding_box_size::Int = 1
+    crowding_tile_delta::Float64 = 0.0
+end
+
+Base.haskey(p::ModelProperties, k::Symbol) = hasfield(typeof(p), k)
+Base.getindex(p::ModelProperties, k::Symbol) = getfield(p, k)
+Base.setindex!(p::ModelProperties, v, k::Symbol) = setfield!(p, k, convert(fieldtype(typeof(p), k), v))
+Base.get(p::ModelProperties, k::Symbol, default) = hasfield(typeof(p), k) ? getfield(p, k) : default
+
 function initialize_model(config_filepath::String; kwargs...)
     config = load_ibm_configuration(config_filepath)
     return initialize_model(config; kwargs...)
@@ -764,7 +789,6 @@ function build_geodata_environmental_fields(
     end
 
     # 2. Bottom and upper water column (pelagic) temperature from hydrography
-    pelagic_z = -abs(Float64(env_params.pelagic_depth))
     store_dir = TethysBio.environmental_store_dir(env_params)
     hydro_path = TethysBio.local_hydrography_path(env_params, store_dir)
 
@@ -859,7 +883,14 @@ function build_geodata_environmental_fields(
     surface_temp_field = copy(monthly_surface[target_m])
     hsi_field = zeros(Float64, nx, ny)
     for j in 1:ny, i in 1:nx
-        hsi_field[i, j] = calculate_habitat_suitability(temp_field[i, j], depth_field[i, j])
+        hsi_field[i, j] = calculate_habitat_suitability(
+            temp_field[i, j], depth_field[i, j];
+            temp_pref_min = env_params.temp_pref_min,
+            temp_half = env_params.temp_pref_opt,
+            temp_zero_threshold = env_params.temp_pref_max,
+            depth_opt = env_params.depth_opt,
+            depth_sigma = env_params.depth_sigma
+        )
     end
 
     return (
@@ -878,7 +909,7 @@ end
 Construct and populate an `Agents.StandardABM` representing the organism ecosystem.
 
 # Arguments
-- `n_agents::Int`: Initial number of individual agents seeded into the environment (default: 100).
+- `n_agents::Union{Int, Nothing}`: Optional override for total seeded benthic agents (default: `nothing`, using cohort vectors).
 - `grid::Tuple{Int, Int}`: Grid spatial dimensions `(nx, ny)` (default: `(50, 50)`).
 - `temp_map::Union{Nothing, Matrix{Float64}}`: Optional initial temperature field.
 - `food_map::Union{Nothing, Matrix{Float64}}`: Optional initial food density field.
@@ -981,7 +1012,7 @@ function initialize_model(;
         initial_depth = fill(150.0, grid)
     end
     if initial_temp === nothing
-        initial_temp = fill(params.environment.temp_base, grid)
+        initial_temp = fill(params.environment.temp_offset, grid)
     end
     if initial_habitat === nothing
         initial_habitat = build_habitat_quality_field(params.environment, grid, rng)
@@ -1018,57 +1049,28 @@ function initialize_model(;
         nothing
     end
 
-    properties = Dict{Symbol, Any}(
-        :current_time => 0.0,
-        :temperature_field => initial_temp,
-        :surface_temperature_field => initial_surface_temp,
-        :depth_field => initial_depth,
-        :baseline_temperature_field => copy(initial_temp),
-        :baseline_surface_temperature_field => copy(initial_surface_temp),
-        :food_availability_field => initial_food,
-        :habitat_quality_field => initial_habitat,
-        :monthly_bottom => (params.environment.use_geodata && @isdefined(geo_env)) ?
-            geo_env.monthly_bottom : nothing,
-        :monthly_surface => (params.environment.use_geodata && @isdefined(geo_env)) ?
-            geo_env.monthly_surface : nothing,
-        :mean_bottom => mean_bottom,
-        :mean_surface => mean_surface,
-        :mean_hsi => mean_hsi,
-        :dt => dt,
-        :params => params,
-        :total_eggs_spawned => 0,
-        :annual_eggs_spawned => 0,
-        :total_recruits_settled => 0,
-        :total_catch_numbers => 0,
-        :total_catch_biomass_kg => 0.0,
-        :total_molts => 0,
-        :deaths_predation => 0,
-        :deaths_baseline => 0,
-        :deaths_soft_shell => 0,
-        :deaths_starvation => 0,
-        :deaths_thermal => 0,
-        :deaths_senescence => 0,
-        :deaths_cannibalism => 0,
-        :deaths_fishery => 0,
-        :n_benthic_organisms => 0,
-        :n_mature_males => 0,
-        :n_mature_females => 0,
-        :n_legal_males => 0,
-        :clutch_recruitment_records => DataFrame(
-            hatch_time = Float64[],
-            mother_size = Float64[],
-            mother_mass = Float64[],
-            egg_count = Int[],
-            recruits_settled = Int[],
-            density_feedback = Float64[]
-        ),
-        :aggregate_populations => AggregatePopulations(),
-        :species_behavior => behavior,
-        # Published by `model_step!` and read by `agent_step!` and the accessors, so
-        # neither recomputes it per organism. Seeded to the value for time zero.
-        :day_of_year => 0.0,
-        :step_callback => get(kwargs, :step_callback, nothing)
-    )
+    properties = ModelProperties(
+    current_time = 0.0,
+    temperature_field = initial_temp,
+    surface_temperature_field = initial_surface_temp,
+    depth_field = initial_depth,
+    baseline_temperature_field = copy(initial_temp),
+    baseline_surface_temperature_field = copy(initial_surface_temp),
+    food_availability_field = initial_food,
+    habitat_quality_field = initial_habitat,
+    monthly_bottom = (params.environment.use_geodata && @isdefined(geo_env)) ?
+        geo_env.monthly_bottom : nothing,
+    monthly_surface = (params.environment.use_geodata && @isdefined(geo_env)) ?
+        geo_env.monthly_surface : nothing,
+    mean_bottom = mean_bottom,
+    mean_surface = mean_surface,
+    mean_hsi = mean_hsi,
+    dt = dt,
+    params = params,
+    species_behavior = behavior,
+    day_of_year = 0.0,
+    step_callback = get(kwargs, :step_callback, nothing)
+)
 
     model = StandardABM(
         Organism,
@@ -1098,7 +1100,12 @@ function initialize_model(;
     # of the partition line. Stored as the first fished cell index (1-based), so
     # cells i <= no_take_line are protected, cells i > no_take_line are fished.
     grid_nx = grid[1]
-    no_take_prop = clamp(params.fishery.no_take_proportion, 0.0, 1.0)
+    no_take_prop = Float64(params.fishery.no_take_proportion)
+    if no_take_prop < 0.0 || no_take_prop > 1.0
+        throw(ArgumentError(
+            "no_take_proportion must be within [0, 1], received: $(no_take_prop)"
+        ))
+    end
     properties[:no_take_line] = floor(Int, grid_nx * no_take_prop)
     properties[:exclusion_boxes] = ExclusionBox[]
 
@@ -1138,13 +1145,10 @@ function initialize_model(;
         for stg in FIRST_COHORT_STAGE:(juvenile_max - 1)
             abundance = stg + 1 <= length(cohort_abundance) ? cohort_abundance[stg+1] : 0.0
             abundance > 0.0 || continue
-            is_first = stg == FIRST_COHORT_STAGE
-            sz = (is_first) ? org_params.egg_size_mm :
-                 ((stg < Int(params.species.benthic_anchor_stage)) ?
-                  stage_size_lower_bound(behavior, Float64(stg), :male) :
-                  get_stage_size(behavior, stg, :male; type = :random, rng = rng, params = params))
-            wt = (is_first) ? org_params.egg_mass_g :
-                 calculate_mass(behavior, sz, :male; mat = 0, stochastic = true, rng = rng)
+            sz = (stg < Int(params.species.benthic_anchor_stage)) ?
+                 stage_size_lower_bound(behavior, Float64(stg), :male) :
+                 get_stage_size(behavior, stg, :male; type = :random, rng = rng, params = params)
+            wt = calculate_mass(behavior, sz, :male; mat = 0, stochastic = true, rng = rng)
             grp = AggregateGroup(
                 id = pop.next_group_id,
                 stage = stg,
@@ -1244,7 +1248,7 @@ function initialize_model(;
         sex_code = (sex === female) ? 1 : 0
         prob_mat = maturity(
             behavior, sex_code, log(new_org.size);
-            temp = params.environment.temp_base,
+            temp = params.environment.temp_offset,
             maturity_quantile = new_org.trait_maturity_quantile
         )
         new_org.is_mature = (stg >= max_stage) || (rand(rng) < prob_mat)
@@ -1380,636 +1384,6 @@ function sample_weighted(items, weights, rng)
     return items[end]
 end
 
-"""
-    organism_disperse!(org::Organism, model; rng=abmrng(model))
 
-Execute spatial movement and habitat taxis for an `Organism` agent governed by
-process toggles `use_movement` and `use_directed_movement`.
-"""
-function organism_disperse!(
-    org::Organism,
-    model;
-    rng::AbstractRNG = abmrng(model)
-)
-    # Check movement toggle
-    if !model.params.toggles.use_movement
-        return org.pos
-    end
-
-    # Energy-depleted lethargy: the individual may stay put when energetics are active.
-    if model.params.toggles.use_energetics && org.energy_reserve <= 0.0 &&
-       rand(rng) < model.params.organism.energy_deficit_removal_probability
-        return org.pos
-    end
-
-    candidates = [org.pos; collect(nearby_positions(org.pos, model))]
-
-    if !model.params.toggles.use_directed_movement
-        # Stochastic random walk: discrete neighbor choice, but only onto
-        # marine cells (depth >= 20 m and positive habitat), mirroring the
-        # directed branch's rejection of land.
-        valid = [p for p in candidates if begin
-            cx, cy = p[1], p[2]
-            model.depth_field[cx, cy] >= 20.0 &&
-                model.habitat_quality_field[cx, cy] > 0.0
-        end]
-        isempty(valid) && (valid = [org.pos])
-        chosen_pos = valid[rand(rng, 1:length(valid))]
-        if chosen_pos != org.pos
-            move_agent!(org, chosen_pos, model)
-        end
-        return org.pos
-    end
-
-    # Benthic habitat taxis: evaluate local environmental suitability. The thermal
-    # preference governs direction of travel and is distinct from the metabolic
-    # optimum in [organism], which sets the energetic cost curve instead.
-    env = model.params.environment
-    t_opt = env.habitat_temperature_optimum
-    t_sigma = env.habitat_temperature_sigma
-    food_weight = env.habitat_food_weight
-    half_sat = env.half_saturation_food
-
-    utilities = Float64[]
-    for pos in candidates
-        cx, cy = pos
-        ctemp = model.temperature_field[cx, cy]
-        cfood = model.food_availability_field[cx, cy]
-
-        # Gaussian thermal suitability
-        s_temp = exp(-((ctemp - t_opt)^2) / (2.0 * t_sigma^2))
-
-        # Hyperbolic food suitability
-        s_food = cfood / (cfood + half_sat)
-
-        # Substrate/Refuge quality and depth check (avoiding land)
-        chabitat = model.habitat_quality_field[cx, cy]
-        cdepth = model.depth_field[cx, cy]
-
-        if cdepth < 20.0 || chabitat <= 0.0 || ctemp >= 10.0
-            u = 0.0
-        else
-            u = chabitat * s_temp * (1.0 + food_weight * s_food)
-        end
-        push!(utilities, u)
-    end
-
-    # Softmax over suitability. Zero utility (land) gets zero probability weight.
-    tau = env.movement_softmax_temperature
-    max_u = maximum(utilities)
-    weights = [u > 0.0 ? exp((u - max_u) / tau) : 0.0 for u in utilities]
-
-    if sum(weights) > 0.0
-        chosen_pos = sample_weighted(candidates, weights, rng)
-        if chosen_pos != org.pos
-            move_agent!(org, chosen_pos, model)
-        end
-    end
-
-    return org.pos
-end
-
-"""
-    agent_step!(org::Organism, model)
-
-Execute one simulation time step for an individual `Organism`. Biological processes
-are applied modularly based on the feature toggles in `model.params.toggles`.
-"""
-function agent_step!(org::Organism, model)
-    org.age_days += model.dt
-    # `model.params` is a symbol lookup into the model's properties dictionary on
-    # every access, and this function reads it a dozen times per organism per day.
-    # At a few thousand organisms over a two-year run that is tens of millions of
-    # dictionary lookups. Hoist it once.
-    params = model.params
-    # The day of year is the same for every organism on a given day. `model_step!`
-    # has already computed it for the seasonal cycle, so read that rather than
-    # recomputing the modulo per organism.
-    day_of_year = current_day_of_year(model)
-    dt = model.dt
-
-    # Constants for this step, resolved once. Each of these is a nested parameter
-    # access, and none of them varies between organisms.
-    toggles = params.toggles
-    use_energetics = toggles.use_energetics
-    use_degree_days = toggles.use_degree_days
-    use_cannibalism = toggles.use_cannibalism
-    # Whether the fishery is open, and the maturity threshold for a legal animal,
-    # are properties of the day, not of the organism. Whether there is a fishery at
-    # all is `fishery.fishing_probability_daily`: a probability of zero means no
-    # harvest, so that single number is the switch.
-    in_fishing_season = fishery_open(params, day_of_year)
-    # The organism does not move until step 6 and the environment does not change
-    # within a step, so its own cell's temperature is fixed for steps 1 to 5. It was
-    # read four times: energetics, degree-day accrual, the molt decision inside
-    # `perform_development!`, and mortality.
-    temp = model.temperature_field[org.pos...]
-
-    # 1. Energetics (Holling Type II & Kleiber consumption)
-    if use_energetics
-        food = model.food_availability_field[org.pos...]
-        dE_dt, intake = calculate_energy_change(temp, food, org.size; params = params, mass = org.mass)
-        org.energy_reserve += dE_dt * dt
-        model.food_availability_field[org.pos...] = max(0.0, food - intake * dt)
-    end
-
-    # 2. Degree-day accumulation
-    if use_degree_days
-        org.degree_days += max(0.0, temp - params.environment.temp_base_degreedays) * dt
-    end
-
-    # 3. Development & Molting
-    perform_development!(org.behavior, org, model; temp = temp)
-
-    # 3b. Maturity, evaluated every step rather than only at ecdysis.
-    #
-    # It used to be drawn inside `perform_molt!`, which ecdysis only reaches inside
-    # the molt-season window, so an animal that failed its draw in one spring waited
-    # a full year: maturation was an annual step function and legal-male biomass
-    # pulsed several-fold year to year.
-    #
-    # The ogive probability is a probability of being mature *at this size*, so on a
-    # daily trial it has to be a daily **hazard**. Divided by `days_per_year` the
-    # cumulative probability over a year comes back to the ogive value — the same
-    # conversion [mortality] applies to its rates, and the reason it is resolution
-    # independent. Drawing the raw probability daily instead compounds it: 0.027 a
-    # day is effectively certain within a year, which matured every male above the
-    # 35 mm size gate and emptied the fishery.
-    if !org.is_mature && params.toggles.use_molting
-        prob_mat = maturity(
-            org.behavior,
-            (org.sex === female) ? 1 : 0,
-            log(org.size);
-            temp = temp,
-            maturity_quantile = org.trait_maturity_quantile,
-            rng = abmrng(model)
-        )
-        if prob_mat >= 0.9999
-            org.is_mature = true
-            org.is_mating_ready = true
-        elseif prob_mat > 0.0
-            # Continuous daily hazard rate lambda such that 1 - exp(-lambda * days) = prob_mat:
-            # lambda = -log(1 - prob_mat) / days_per_year
-            daily_hazard = -log(1.0 - prob_mat) / params.simulation.days_per_year
-            if rand(abmrng(model)) < (1.0 - exp(-daily_hazard * dt))
-                org.is_mature = true
-                org.is_mating_ready = true
-            end
-        end
-    end
-
-    # 4. Mortality
-    # `temp` is still the organism's own cell: nothing before this step moves it.
-    # The neighbourhood query that feeds the cannibalism hazard is only worth its
-    # cost when cannibalism is switched on. It was run for every organism on every
-    # day regardless, and it is a grid lookup over the surrounding cells.
-    local_density = use_cannibalism ?
-                    Float64(count(_ -> true, nearby_agents(org, model, 1))) : 0.0
-    causes = mortality_components(org, temp, local_density, model.current_time;
-        params = params,
-        density_feedback = density_feedback(model))
-
-    if rand(abmrng(model)) < causes.total
-        # Attribute the death to the hazard that produced it. The previous rule —
-        # `is_mature → senescence, else → predation` — had no relationship to the
-        # summed probability, so juveniles dying of background mortality were
-        # counted as predation deaths and mature individuals dying of anything were
-        # counted as senescence deaths. `deaths_starvation` and `deaths_thermal`
-        # were never incremented at all.
-        cause = dominant_mortality_cause(causes)
-        cause === :baseline && (model.deaths_baseline += 1)
-        cause === :predation && (model.deaths_predation += 1)
-        cause === :soft_shell && (model.deaths_soft_shell += 1)
-        cause === :starvation && (model.deaths_starvation += 1)
-        cause === :thermal && (model.deaths_thermal += 1)
-        cause === :senescence && (model.deaths_senescence += 1)
-        cause === :cannibalism && (model.deaths_cannibalism += 1)
-        remove_agent!(org, model)
-        return nothing
-    end
-
-    # 5. Fishery Harvest
-    # Organisms in the leftmost `no_take_proportion` of grid columns are in a
-    # no-take zone and are never fished; the partition line (last protected cell
-    # index) is stored in model.properties[:no_take_line] by `initialize_model`.
-    active_boxes = get(abmproperties(model), :exclusion_boxes, ExclusionBox[])
-    in_exclusion = !isempty(active_boxes) && is_in_exclusion_zones(org.pos[1], org.pos[2], active_boxes)
-    if in_fishing_season && org.pos[1] > get(abmproperties(model), :no_take_line, 0) && !in_exclusion
-        legal_size = params.fishery.legal_size_male
-        if is_legal_male(org, legal_size, params.organism.adult_size_threshold)
-            # Legality is checked before the draw, not after. It used to consume one
-            # random number per organism in season — selectivity already zeroes the
-            # probability for a sublegal animal, so those draws were spent on
-            # nothing and only shifted the stream for everything after them.
-            fishing_probability_daily = params.fishery.fishing_probability_daily *
-                                       selectivity(
-                                           org.size;
-                                           s50 = legal_size,
-                                           s50_sigma =
-                                               org.behavior.params.selectivity_s50_sigma
-                                       )
-            if rand(abmrng(model)) < fishing_probability_daily
-                model.total_catch_numbers += 1
-                model.total_catch_biomass_kg += (org.mass / 1000.0)
-
-                # Handling a caught and returned crab kills some of them. Charged on
-                # capture, only to an individual's *first* capture — the damage
-                # happens at the event, so a crab already handled before is not
-                # charged again — and only inside the configured window, after
-                # which the term is zero.
-                #
-                # Which individuals have been handled is per-run state rather than a
-                # trait, so it lives on the model instead of on `Organism`: adding a
-                # field there would mean touching its four positional constructors
-                # and every call site.
-                if model.current_time <= params.mortality.handling_mortality_days
-                    handled = get!(Set{Int}, abmproperties(model), :handled_ids)
-                    if !(org.id in handled)
-                        push!(handled, org.id)
-                        if rand(abmrng(model)) < params.mortality.rate_handling
-                            model.deaths_fishery += 1
-                            remove_agent!(org, model)
-                            return nothing
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    # 6. Locomotion / Spatial Dispersal
-    organism_disperse!(org, model)
-
-    # 7. Reproduction
-    perform_reproduction!(org.behavior, org, model)
-
-    return nothing
-end
-
-function update_demographic_caches!(model)
-    # Both thresholds are read once per organism. The compiler cannot hoist them
-    # out of the loop because the loop body is opaque, so leaving them in place
-    # meant resolving two nested parameter accesses per agent per day.
-    legal_size = model.params.fishery.legal_size_male
-    adult_size = model.params.organism.adult_size_threshold
-    benthic_count = 0
-    mat_males = 0
-    mat_females = 0
-    legal_males = 0
-    for org in allagents(model)
-        benthic_count += 1
-        if is_mature_male(org)
-            mat_males += 1
-        elseif is_mature_female(org)
-            mat_females += 1
-        end
-        if is_legal_male(org, legal_size, adult_size)
-            legal_males += 1
-        end
-    end
-    model.n_benthic_organisms = benthic_count
-    model.n_mature_males = mat_males
-    model.n_mature_females = mat_females
-    model.n_legal_males = legal_males
-    return nothing
-end
-
-"""
-    model_step!(model)
-
-Advance environmental state, advance aggregate cohorts, and update demographic caches
-for one simulation time step.
-"""
-function model_step!(model)
-    dt = model.dt
-    sim = model.params.simulation
-    old_time = model.current_time
-    model.current_time += dt
-
-    # Year boundary detection for annual resets
-    if floor(old_time / sim.days_per_year) < floor(model.current_time / sim.days_per_year)
-        model.annual_eggs_spawned = 0.0
-    end
-
-    # 1. Environmental updates (Temperature & Food)
-    #
-    # These touch every cell, so at a 1000 x 1000 grid they are 1e6 elements per
-    # field per day. Both updates are written to avoid allocating: a
-    # `rand(rng, Normal(0, sd), dims)` here would allocate a second full-size
-    # matrix every step, which is 8 MB per day and 5.8 GB over a two-year run, and
-    # would also make every other allocation in the step wait on the collector.
-    day_of_year = mod(model.current_time, sim.days_per_year)
-    sinusoidal_factor = sin(2.0 * π * (day_of_year - sim.temp_seasonal_phase_day) /
-                           sim.days_per_year)
-
-    env = model.params.environment
-    t_offset = env.temp_offset
-    t_mult = env.temp_multiplier
-
-    # Deterministic thermal regime: offset and seasonal amplitude multipliers.
-    # Stochastic thermal noise is removed in favor of deterministic drivers.
-    seasonal_target = t_offset + t_mult * sinusoidal_factor
-    temperature = model.temperature_field
-    mprops = abmproperties(model)
-    has_monthly = env.use_geodata &&
-                  haskey(mprops, :monthly_bottom) &&
-                  model.monthly_bottom !== nothing
-
-    if has_monthly
-        # Monthly dynamic hydrographic sequence with linear interpolation between month midpoints
-        # Midpoint of month m is (m - 0.5) * 365 / 12
-        month_frac = (day_of_year / sim.days_per_year) * 12.0
-        m1 = mod(floor(Int, month_frac - 0.5), 12) + 1
-        m2 = mod(m1, 12) + 1
-        frac = (month_frac - 0.5) - floor(month_frac - 0.5)
-
-        b1 = model.monthly_bottom[m1]
-        b2 = model.monthly_bottom[m2]
-        s1 = model.monthly_surface[m1]
-        s2 = model.monthly_surface[m2]
-
-        mean_b = haskey(mprops, :mean_bottom) && model.mean_bottom !== nothing ?
-                 model.mean_bottom : b1
-        mean_s = haskey(mprops, :mean_surface) && model.mean_surface !== nothing ?
-                 model.mean_surface : s1
-
-        surface_temp = model.surface_temperature_field
-        @. surface_temp = (((1.0 - frac) * s1 + frac * s2) - mean_s) * t_mult +
-                          mean_s + t_offset
-        @. temperature = (((1.0 - frac) * b1 + frac * b2) - mean_b) * t_mult +
-                         mean_b + t_offset
-        if haskey(mprops, :depth_field)
-            raw_hsi = calculate_habitat_suitability.(temperature, model.depth_field)
-            @. model.habitat_quality_field = clamp(
-                raw_hsi * env.habitat_multiplier + env.habitat_offset,
-                0.0, 1.0
-            )
-        end
-    elseif env.use_geodata && haskey(mprops, :baseline_temperature_field)
-        base_field = model.baseline_temperature_field
-        base_surf = get(mprops, :baseline_surface_temperature_field, base_field)
-        surface_temp = get(mprops, :surface_temperature_field, temperature)
-        @. surface_temp = base_surf + t_mult * sinusoidal_factor + t_offset
-        @. temperature = base_field + t_mult * sinusoidal_factor + t_offset
-        if haskey(mprops, :depth_field)
-            raw_hsi = calculate_habitat_suitability.(temperature, model.depth_field)
-            @. model.habitat_quality_field = clamp(
-                raw_hsi * env.habitat_multiplier + env.habitat_offset,
-                0.0, 1.0
-            )
-        end
-    else
-        surface_temp = get(mprops, :surface_temperature_field, temperature)
-        fill!(surface_temp, seasonal_target)
-        fill!(temperature, seasonal_target)
-    end
-
-    # Published for the agent phase, which needs the same day of year for every
-    # organism and used to recompute the modulo once per agent per day.
-    model.day_of_year = day_of_year
-    abmproperties(model)[:day_of_year_time] = model.current_time
-
-    # Food dynamics scaled by unified food_availability multiplier
-    food_avail = env.food_availability
-    f_max = env.food_max * food_avail
-    f_rate = env.food_replenishment_rate * food_avail
-    food_decay = 1.0 - f_rate * dt
-    food_gain = f_rate * f_max * dt
-    @. model.food_availability_field = max(0.0, food_decay * model.food_availability_field + food_gain)
-
-    # 2. Advance pre-individuation aggregate cohort groups (stages 0 through 5)
-    step_aggregate_groups!(model)
-
-    # 3. Refresh the density multiplier once for this step.
-    #
-    # It depends only on the population, so evaluating it per organism recomputed
-    # the same value once per agent per day, walking the aggregate cohorts each
-    # time. It is refreshed once per step instead, and *after* the cohorts have
-    # advanced: individuation adds recruits to the population the agents are about
-    # to face, so reading it before would apply last step's density to this step's
-    # animals.
-    model.density_feedback = benthic_density_feedback(model)
-
-    # 4. Update demographic aggregate caches
-    update_demographic_caches!(model)
-
-    # 5. Optional step callback hook
-    if haskey(abmproperties(model), :step_callback) && model.step_callback !== nothing
-        model.step_callback(model)
-    end
-
-    return nothing
-end
-
-"""
-    safe_mean(x)
-
-Mean of `x`, returning `0.0` when it is empty.
-
-`Agents` hands aggregators a one-shot generator, not a collection, so
-`mean(x)` throws on an empty one and probing with `isempty(x)` first consumes an
-element. The obvious fix is `collect(x)` then `mean`, which is correct but
-allocates a `Vector` per column per step: with about ten mean columns collected
-every day, that is ten population-sized allocations per simulated day, and it is
-why observation collection costs so much more than the dynamics themselves.
-
-This accumulates in one pass with no allocation. The population counts change
-between steps and can reach zero, so it has to handle an empty input anyway.
-"""
-function safe_mean(x)
-    total = 0.0
-    n = 0
-    for v in x
-        total += v
-        n += 1
-    end
-    return n == 0 ? 0.0 : total / n
-end
-
-"""
-    safe_sum(x)
-
-Sum of `x`, returning `0.0` when it is empty.
-
-`Agents._add_col_data!` calls `agg(generator)` with no `init`, so a bare `sum`
-throws `reducing over an empty collection is not allowed` the moment the
-population reaches zero. That is precisely the run this model produces: the
-population declines, and rather than recording the final empty state the run
-crashed inside the data-collection step. `length` and `count` are already safe on
-an empty input; `sum` and `mean` are the two that are not.
-"""
-safe_sum(x) = sum(x; init = 0.0)
-
-"""
-    total_sum
-
-Total function with `sum`'s name, so a column aggregated with it is still called
-`sum_*`. See [`NamedAggregate`](@ref) for why the name matters.
-"""
-const total_sum = NamedAggregate(:sum, safe_sum)
-
-"""
-    default_agent_observations(params::IBMParameters)
-
-Standard per-agent observations recorded by `run_simulation`.
-
-The biological predicates take their thresholds from `params` — legal size and
-the adult size boundary are species settings — so the observation list is built
-from the model's own parameters rather than from hardcoded defaults.
-"""
-function default_agent_observations(params::IBMParameters)
-    adult_size = params.organism.adult_size_threshold
-    legal_size = params.fishery.legal_size_male
-    obs = [
-        (:stage, length),
-        (:stage, safe_mean),
-        (:size, safe_mean),
-        (:mass, safe_mean),
-        (:mass, total_sum),
-        (named_predicate(is_adult_male, :is_adult_male), count),
-        (is_mature_male, count),
-        (is_mature_female, count),
-        (named_predicate(is_legal_male, :is_legal_male, legal_size, adult_size), count),
-        (is_ovigerous, count),
-        (mass_if_mature_female, total_sum),
-        (mass_if_mature_male, total_sum),
-        (
-            named_predicate(
-                mass_if_legal_male,
-                :mass_if_legal_male,
-                legal_size,
-                adult_size
-            ),
-            total_sum
-        )
-    ]
-    # Per-stage counts, so extract_annual_stage_matrix can use real stage
-    # structure instead of reconstructing it from totals (M12).
-    for st in 0:params.organism.max_stage_male
-        push!(obs, (named_predicate(is_stage, Symbol("stage_$(st)"), st), count))
-    end
-    return obs
-end
-
-"""
-    prototype_organism(model)
-
-Construct a representative `Organism` instance for data collection schema
-introspection.
-
-# Arguments
-- `model`: Simulation model containing environment properties and parameters.
-
-# Returns
-- `Organism`: Fully populated individual prototype organism.
-"""
-function prototype_organism(model)
-    beh = hasproperty(model, :species_behavior) ?
-        model.species_behavior : default_species_behavior()
-    return Organism(
-        1, (1, 1), 1, female, beh, 0.0, 1.0, 0.01, 1.0, 0.0, 0.0, false, 0, 0.0, 0,
-        false
-    )
-end
-
-function Agents.init_agent_dataframe(
-    model::Agents.StandardABM{<:Any, Organism},
-    properties::Vector{<:Tuple}
-)
-    headers = Vector{String}(undef, 1 + length(properties))
-    types = Vector{Vector}(undef, 1 + length(properties))
-    headers[1] = "time"
-    types[1] = model isa EventQueueABM ? Float64[] : Int[]
-
-    agent_source = nagents(model) > 0 ?
-        Iterators.take(allagents(model), 1) :
-        (prototype_organism(model),)
-
-    for (i, property) in enumerate(properties)
-        k, agg = property
-        headers[i + 1] = Agents.dataname(property)
-        current_type = typeof(agg(Agents.get_data(a, k, identity) for a in agent_source))
-        types[i + 1] = current_type[]
-    end
-    return DataFrame(types, headers)
-end
-
-function Agents.init_agent_dataframe(
-    model::Agents.StandardABM{<:Any, Organism},
-    properties::AbstractArray
-)
-    A = agenttype(model)
-    utypes = Agents.union_types(A)
-    std_headers = length(utypes) > 1 ? 3 : 2
-
-    headers = Vector{String}(undef, std_headers + length(properties))
-    headers[1] = "time"
-    headers[2] = "id"
-    for i in 1:length(properties)
-        headers[i + std_headers] = Agents.dataname(properties[i])
-    end
-
-    types = Vector{Vector}(undef, std_headers + length(properties))
-    types[1] = model isa EventQueueABM ? Float64[] : Int[]
-    types[2] = Int[]
-
-    sample_agent = nagents(model) > 0 ?
-        first(allagents(model)) :
-        prototype_organism(model)
-
-    for (i, k) in enumerate(properties)
-        current_type = typeof(Agents.get_data(sample_agent, k, identity))
-        types[i + std_headers] = current_type[]
-    end
-    return DataFrame(types, headers)
-end
-
-"""
-    run_simulation(model, n_steps; adata=nothing, mdata=nothing, when=nothing, step_callback=nothing)
-
-High-level wrapper executing `n_steps` of simulation using `Agents.run!`.
-"""
-function run_simulation(
-    model,
-    n_steps::Int;
-    adata = nothing,
-    mdata = nothing,
-    when = nothing,
-    step_callback = nothing
-)
-    if step_callback !== nothing
-        model.step_callback = step_callback
-    end
-
-    default_adata = default_agent_observations(model.params)
-
-    default_mdata = [
-        :total_eggs_spawned,
-        :total_recruits_settled,
-        :total_catch_numbers,
-        :total_catch_biomass_kg,
-        :total_molts,
-        :deaths_baseline,
-        :deaths_predation,
-        :deaths_soft_shell,
-        :deaths_starvation,
-        :deaths_thermal,
-        :deaths_senescence,
-        :deaths_cannibalism,
-        :deaths_fishery,
-        :n_benthic_organisms,
-        :n_mature_males,
-        :n_mature_females,
-        :n_legal_males
-    ]
-
-    actual_adata = (adata === nothing) ? default_adata : adata
-    actual_mdata = (mdata === nothing) ? default_mdata : mdata
-
-    if when === nothing
-        return run!(model, n_steps; adata = actual_adata, mdata = actual_mdata)
-    else
-        return run!(model, n_steps; adata = actual_adata, mdata = actual_mdata,
-                    when = when)
-    end
-end
+# Stepping, crowding, dispersal, and runtime execution
+include("simulation_step.jl")

@@ -171,13 +171,7 @@ begin
     stage_labels = string.(0:n_stages-1)
 
     # Default stage distribution (eggs heavy at stage 0, declining through stages)
-    default_dist = Float64[
-        300.0, 150.0, 120.0, 100.0,   # stages 0-3: eggs + larvae (aggregate)
-        80.0, 70.0, 60.0, 50.0, 45.0,  # stages 4-8: early benthic juvenile
-        40.0, 35.0, 30.0, 25.0, 20.0,  # stages 9-13: male benthic
-        15.0,                          # stage 14: male terminal
-        40.0, 35.0, 30.0, 25.0, 20.0,  # stages 15-19: female benthic
-    ]
+    default_dist = copy(TethysBio.DashboardShared.DEFAULT_STAGE_DISTRIBUTION)
 
     stage_dist = Observable(copy(default_dist))
 
@@ -265,14 +259,16 @@ begin
     aoi_depth_grid = aoi_bathy.depths
     
     # Regional shelf bathymetric and thermal climatology formulation
-    aoi_t_bottom = 2.0 + 2.5 * exp(-((aoi_depth - 150.0)/60.0)^2) + 0.3 * (45.0 - aoi_lat)
+    aoi_t_bottom = TethysBio.DashboardShared.aoi_bottom_temperature(aoi_depth, aoi_lat)
     
     # Compute HSI across surrounding area depths with interactive modifiers
     raw_hsi_grid = calculate_habitat_suitability.(aoi_t_bottom, aoi_depth_grid)
     raw_hsi = mean(raw_hsi_grid)
     hab_off = Float64(extract_ctrl_val(steering_sliders, :habitat_offset, 0.0))
     hab_mult = Float64(extract_ctrl_val(steering_sliders, :habitat_multiplier, 1.0))
-    computed_hsi_grid = clamp.(raw_hsi_grid .* hab_mult .+ hab_off, 0.0, 1.0)
+    computed_hsi_grid = TethysBio.DashboardShared.aoi_habitat_suitability.(
+        aoi_t_bottom, aoi_depth_grid; mult = hab_mult, offset = hab_off
+    )
     computed_hsi = mean(computed_hsi_grid)
 
     md"""
@@ -527,19 +523,10 @@ end
     # (below juvenile_max_stage) feed the aggregate cohort; benthic stages seed
     # individuals, so they are zeroed in the aggregate vector but retained (and
     # early stages cleared) in the sex-specific cohorts.
-    male_cohort = zeros(Float64, length(stg_vals))
-    female_cohort = zeros(Float64, length(stg_vals))
-    for stg in 0:(length(stg_vals)-1)
-        if stg >= 12
-            male_cohort[stg+1] = stg_vals[stg+1]
-            if stg <= 16
-                female_cohort[stg+1] = stg_vals[stg+1]
-            end
-        end
-    end
-    cfg[:initial_male_cohort] = male_cohort
-    cfg[:initial_female_cohort] = female_cohort
-    cfg[:initial_aggregate_cohort] = Float64.(stg_vals[1:min(12, length(stg_vals))])
+    cohorts = TethysBio.DashboardShared.map_stage_distribution_to_cohorts(stg_vals)
+    cfg[:initial_male_cohort] = cohorts.male
+    cfg[:initial_female_cohort] = cohorts.female
+    cfg[:initial_aggregate_cohort] = cohorts.aggregate
 
     # No-take proportion from the interactive slider: fraction of the x-axis
     # (leftmost cells) that is a protected zone. Fishing occurs only to the right
@@ -564,15 +551,11 @@ end
     # Dynamically bind spatial domain bounds around selected AOI coordinates
     sel_lon = Float64(extract_ctrl_val(aoi_coords, :lon, -63.5))
     sel_lat = Float64(extract_ctrl_val(aoi_coords, :lat, 44.5))
-    span_m = 1000.0
-    half_m = span_m / 2.0
-    lat_deg_len = 111139.0
-    lon_deg_len = max(1000.0, 111139.0 * cos(deg2rad(sel_lat)))
-    dlat = half_m / lat_deg_len
-    dlon = half_m / lon_deg_len
-
-    cfg[:domain_lon] = [sel_lon - dlon, sel_lon + dlon]
-    cfg[:domain_lat] = [sel_lat - dlat, sel_lat + dlat]
+    bounds = TethysBio.DashboardShared.aoi_domain_bounds(
+        sel_lon, sel_lat; span_meters = 1000.0
+    )
+    cfg[:domain_lon] = bounds.lon
+    cfg[:domain_lat] = bounds.lat
 
     # Explicit override tracking to ensure grid synchrony
     explicit_keys = Set([

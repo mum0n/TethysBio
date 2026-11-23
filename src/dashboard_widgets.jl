@@ -1,17 +1,17 @@
 """
-    src/notebook_support.jl
+    src/dashboard_widgets.jl
 
-Modular helper and rendering functions for Pluto.jl notebooks (e.g. `TethysBioNotes.jl`)
-and interactive dashboard components.
+Modular HTML/JS widget builders and CairoMakie panel rendering functions for
+the standalone HTML dashboard (`web_dashboard.jl`).
 
 Provides:
-- Standardized HTML/JS widget builders for Pluto reactive bindings:
+- Standardized HTML/JS widget builders:
   - `aoi_coords_widget`: Leaflet domain locator and coordinate picker for the Scotian Shelf.
-  - `parameter_steering_sliders_widget`: Two-column simulation sliders and biological toggles.
+  - `parameter_steering_sliders_widget`: Two-column simulation controls and biological toggles.
   - `simulation_transport_widget`: Execution transport bar (Start, Step, Pause, Stop, Rewind, interval, duration).
-  - `steering_controls_widget`: Backward-compatible combined transport and parameter control panel.
+  - `steering_controls_widget`: Combined transport and parameter control panel.
   - `estimate_aoi_bathymetry`: Area bathymetry lookup and bilinear interpolation within ±500 m.
-- Reusable, standalone Makie dashboard plotting functions matching the `gui.jl` panels:
+- Reusable, standalone CairoMakie dashboard plotting functions:
   - `plot_dashboard_spatial`: Bottom temperature thermal field with agent particles and explicit grid bounds.
   - `plot_dashboard_abundance`: Dynamic log10 population trajectories with day/year timestamps.
   - `plot_dashboard_stages`: Instar stage abundance lollipop forest glyphs (`stem!`).
@@ -92,7 +92,7 @@ function aoi_coords_widget(;
     <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
       <div style="display: flex; align-items: center; gap: 6px;">
         <span style="font-size: 11px; font-weight: 600; color: #334155;">Longitude (°W):</span>
-        <input type="number" id="slider_lon" min="-66.5" max="-57.5" step="0.05" value="$(lon_s)" style="width: 95px; padding: 4px 6px; border: 1px solid #94a3b8; border-radius: 4px; font-family: monospace; font-size: 12px; font-weight: 600; text-align: right; background: #f8fafc;">
+        <input type="number" id="slider_lon" min="-66.5" max="-56.5" step="0.05" value="$(lon_s)" style="width: 95px; padding: 4px 6px; border: 1px solid #94a3b8; border-radius: 4px; font-family: monospace; font-size: 12px; font-weight: 600; text-align: right; background: #f8fafc;">
       </div>
 
       <div style="display: flex; align-items: center; gap: 6px;">
@@ -145,7 +145,7 @@ if ($(standalone) && window.parent !== window) {
 }
 
 function updateCoordinates(lon, lat, dispatch = true, updateMarker = true) {
-  lon = Math.min(-57.5, Math.max(-66.5, Math.round(lon * 100) / 100));
+  lon = Math.min(-56.5, Math.max(-66.5, Math.round(lon * 100) / 100));
   lat = Math.min(48.5, Math.max(42.0, Math.round(lat * 100) / 100));
 
   currentVal = {
@@ -254,7 +254,7 @@ function setupLeafletMap() {
     return;
   }
 
-  const domainBounds = [[42.0, -66.5], [48.5, -57.5]];
+  const domainBounds = [[42.0, -66.5], [48.5, -56.5]];
   const map = L.map(mapDiv, {
     zoomControl: true,
     attributionControl: false
@@ -467,9 +467,16 @@ function parameter_steering_sliders_widget(;
     habitat_multiplier_default = clamp(Float64(default_value(:habitat_multiplier, 1.0)), 0.0, 3.0)
     food_avail_default = clamp(Float64(default_value(:food_availability, 1.0)), 0.2, 2.5)
     capacity_density_default = clamp(Float64(default_value(:benthic_carrying_capacity_density, 6000.0)), 1000.0, 20000.0)
+    crowding_box_default = max(0, round(Int, default_value(:local_crowding_box_size, 0)))
+    temp_pref_min_default = Float64(default_value(:temp_pref_min, -1.5))
+    temp_pref_opt_default = Float64(default_value(:temp_pref_opt, 5.0))
+    temp_pref_max_default = Float64(default_value(:temp_pref_max, 10.0))
+    depth_opt_default = max(25.0, Float64(default_value(:depth_opt, 200.0)))
+    depth_sigma_default = max(10.0, Float64(default_value(:depth_sigma, 100.0)))
+    max_move_default = max(0.0, Float64(default_value(:max_move_m_per_year, 7300.0)))
     fishing_start_default = clamp(round(Int, default_value(:fishing_season_start, 90)), 1, 365)
     fishing_end_default = clamp(round(Int, default_value(:fishing_season_end, 150)), 1, 365)
-    fishing_rate_default = clamp(Float64(default_value(:fishing_probability_daily, 0.002)), 0.0, 0.01)
+    fishing_rate_default = clamp(Float64(default_value(:fishing_harvest_rate_annual, 0.0)), 0.0, 0.99)
     legal_size_default = clamp(Float64(default_value(:legal_size_male, 95.0)), 70.0, 105.0)
     layer_default = Symbol(default_value(:background_layer, :depth))
     toggle_defaults = Dict(
@@ -482,56 +489,41 @@ function parameter_steering_sliders_widget(;
     )
     return """
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-            background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin: 12px 0; width: 100%;">
+            background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; margin: 12px 0; width: 100%; box-sizing: border-box;">
   
-  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
-    <!-- Column 1: Simulation & Environmental Controls -->
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;">
+    <!-- Group 1: Grid & Spatial Habitat -->
     <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px;">
       <div style="font-weight: 700; font-size: 13px; color: #1e293b; margin-bottom: 10px; border-bottom: 2px solid #cbd5e1; padding-bottom: 4px;">
-        Simulation & Environmental Controls
+        Grid & Spatial Habitat
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+      <div title="Number of grid cells along each axis of the spatial simulation domain." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
         <span style="font-size: 11px; color: #334155;">Grid Resolution (cells):</span>
         <input type="number" id="ctrl_grid" min="20" max="2000" step="10" value="$(grid_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+      <div title="Physical width of each grid cell in meters; scales movement step size and domain area." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
         <span style="font-size: 11px; color: #334155;">Grid Unit / Cell Size (m):</span>
         <input type="number" id="ctrl_unit_meters" min="0.5" max="100.0" step="0.5" value="$(unit_meters_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Base Temp Offset (°C):</span>
-        <input type="number" id="ctrl_temp_offset" min="-5.0" max="5.0" step="0.1" value="$(temp_offset_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      <div title="Optimal seabed depth (m) for benthic snow crab habitat suitability (HSI = 1 peak; open-ended deeper)." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Depth Opt (m):</span>
+        <input type="number" id="ctrl_depth_opt" min="25" max="1000" step="10" value="$(round(Int, depth_opt_default))" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Seasonal Temp Multiplier:</span>
-        <input type="number" id="ctrl_temp_mult" min="0.0" max="3.0" step="0.05" value="$(temp_multiplier_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      <div title="Gaussian width (m) of the shallow depth suitability taper below Depth Opt." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Depth Sigma (m):</span>
+        <input type="number" id="ctrl_depth_sigma" min="10" max="500" step="10" value="$(round(Int, depth_sigma_default))" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Habitat Suitability Offset:</span>
-        <input type="number" id="ctrl_hab_offset" min="-1.0" max="1.0" step="0.05" value="$(habitat_offset_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      <div title="Maximum annual movement budget (m/yr) converted into daily habitat taxis step distance." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Max Movement (m/yr):</span>
+        <input type="number" id="ctrl_max_move" min="0" max="50000" step="50" value="$(round(Int, max_move_default))" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Habitat Multiplier:</span>
-        <input type="number" id="ctrl_hab_mult" min="0.0" max="3.0" step="0.05" value="$(habitat_multiplier_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
-      </div>
-
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Food Availability Multiplier:</span>
-        <input type="number" id="ctrl_food_avail" min="0.2" max="2.5" step="0.05" value="$(food_avail_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
-      </div>
-
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-        <span style="font-size: 11px; color: #334155;">Carrying Capacity (/km²):</span>
-        <input type="number" id="ctrl_k_density" min="1000" max="20000" step="500" value="$(round(Int, capacity_density_default))" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
-      </div>
-
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px;">
+      <div title="Environmental raster layer displayed behind agents in the Spatial Habitat map." style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; cursor: help;">
         <span style="font-size: 11px; font-weight: 600; color: #334155;">Background Layer:</span>
         <select id="ctrl_layer" style="padding: 2px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px;">
           <option value="depth" $(layer_default === :depth ? "selected" : "")>Seabed Depth (m)</option>
@@ -541,29 +533,93 @@ function parameter_steering_sliders_widget(;
       </div>
     </div>
 
-    <!-- Column 2: Commercial Fishing Activity & Biological Processes -->
+    <!-- Group 2: Thermal Environment -->
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px;">
+      <div style="font-weight: 700; font-size: 13px; color: #1e293b; margin-bottom: 10px; border-bottom: 2px solid #cbd5e1; padding-bottom: 4px;">
+        Thermal Environment
+      </div>
+
+      <div title="Constant temperature shift (°C) added to the seasonal bottom temperature climatology." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Base Temp Offset (°C):</span>
+        <input type="number" id="ctrl_temp_offset" min="-5.0" max="5.0" step="0.1" value="$(temp_offset_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Scaling factor applied to the seasonal bottom temperature amplitude." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Seasonal Temp Multiplier:</span>
+        <input type="number" id="ctrl_temp_mult" min="0.0" max="3.0" step="0.05" value="$(temp_multiplier_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Lower temperature bound (°C) where thermal habitat suitability tapers to zero." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Temp Pref Min (°C):</span>
+        <input type="number" id="ctrl_temp_pref_min" min="-5.0" max="15.0" step="0.5" value="$(temp_pref_min_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Optimal bottom temperature (°C) for peak thermal habitat suitability." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Temp Pref Opt (°C):</span>
+        <input type="number" id="ctrl_temp_pref_opt" min="-2.0" max="20.0" step="0.5" value="$(temp_pref_opt_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Upper exclusion temperature (°C) above which thermal habitat suitability is zero." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Temp Pref Max (°C):</span>
+        <input type="number" id="ctrl_temp_pref_max" min="0.0" max="25.0" step="0.5" value="$(temp_pref_max_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+    </div>
+
+    <!-- Group 3: Habitat & Carrying Capacity -->
+    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px;">
+      <div style="font-weight: 700; font-size: 13px; color: #1e293b; margin-bottom: 10px; border-bottom: 2px solid #cbd5e1; padding-bottom: 4px;">
+        Habitat & Carrying Capacity
+      </div>
+
+      <div title="Additive offset applied to computed cell Habitat Suitability Index (HSI)." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Habitat Suitability Offset:</span>
+        <input type="number" id="ctrl_hab_offset" min="-1.0" max="1.0" step="0.05" value="$(habitat_offset_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Multiplicative scaling factor applied to cell Habitat Suitability Index (HSI)." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Habitat Multiplier:</span>
+        <input type="number" id="ctrl_hab_mult" min="0.0" max="3.0" step="0.05" value="$(habitat_multiplier_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Scaling multiplier for benthic food availability driving bioenergetic intake and taxis." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Food Availability Multiplier:</span>
+        <input type="number" id="ctrl_food_avail" min="0.2" max="2.5" step="0.05" value="$(food_avail_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Reference benthic carrying capacity (Total No./km²) for the empirically measured size fraction (instars 8+, stage ≥ 11, and mature crabs); regulates density-dependent baseline mortality when abundance exceeds K." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Carrying Capacity (Total No./km²):</span>
+        <input type="number" id="ctrl_k_density" min="1000" max="20000" step="500" value="$(round(Int, capacity_density_default))" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Local crowding box width B in grid cells (0 = auto 1/5 of grid resolution). Triggers elevated crowding mortality and dispersal when local density exceeds carrying capacity." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Crowding Box B (cells, 0=G/5):</span>
+        <input type="number" id="ctrl_crowding_box" min="0" max="2000" step="10" value="$(crowding_box_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+    </div>
+
+    <!-- Group 4: Commercial Fishery & Biological Processes -->
     <div style="display: flex; flex-direction: column; gap: 12px;">
       <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px;">
         <div style="font-weight: 700; font-size: 13px; color: #1e293b; margin-bottom: 10px; border-bottom: 2px solid #cbd5e1; padding-bottom: 4px;">
-          Commercial Fishing Activity
+          Commercial Fishery
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <div title="Day of year (1–365) when the commercial snow crab fishing season opens." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
           <span style="font-size: 11px; color: #334155;">Fishing Start (Day):</span>
           <input type="number" id="ctrl_fish_start" min="1" max="365" step="1" value="$(fishing_start_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <div title="Day of year (1–365) when the commercial snow crab fishing season closes." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
           <span style="font-size: 11px; color: #334155;">Fishing End (Day):</span>
           <input type="number" id="ctrl_fish_end" min="1" max="365" step="1" value="$(fishing_end_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <span style="font-size: 11px; color: #334155;">Daily Harvest Probability:</span>
-          <input type="number" id="ctrl_fish_rate" min="0.0" max="0.01" step="0.0005" value="$(fishing_rate_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+        <div title="Target finite annual harvest rate (0–0.99), rescaled internally to a daily fishing hazard over the active fishing season." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+          <span style="font-size: 11px; color: #334155;">Annual Harvest Rate:</span>
+          <input type="number" id="ctrl_fish_rate" min="0.0" max="0.99" step="0.01" value="$(fishing_rate_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
         </div>
 
-        <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div title="Minimum carapace width (mm) at 50% gear selectivity for commercial male harvest." style="display: flex; justify-content: space-between; align-items: center; cursor: help;">
           <span style="font-size: 11px; color: #334155;">Legal Male Size (mm):</span>
           <input type="number" id="ctrl_legal_size" min="70.0" max="105.0" step="1.0" value="$(legal_size_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
         </div>
@@ -575,27 +631,27 @@ function parameter_steering_sliders_widget(;
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11px;">
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable Kleiber metabolic maintenance, Holling Type II intake, and starvation/molt energetics." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_energetics" $(toggle_defaults[:energetics] ? "checked" : "")>
             <span>Bioenergetics</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable elevated mortality and ecdysial inhibition above thermal stress thresholds." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_thermal" $(toggle_defaults[:thermal] ? "checked" : "")>
             <span>Thermal Stress</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable size-dependent cannibalism mortality on small benthic juveniles (< 35 mm)." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_cannibalism" $(toggle_defaults[:cannibalism] ? "checked" : "")>
             <span>Cannibalism</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable exponential post-terminal-molt mortality after 3 years of shell age." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_senescence" $(toggle_defaults[:senescence] ? "checked" : "")>
             <span>Senescence</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable directed softmax habitat taxis (vs. undirected aquatic random walk)." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_movement" $(toggle_defaults[:movement] ? "checked" : "")>
             <span>Taxis Movement</span>
           </label>
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+          <label title="Enable annual female egg extrusion, fecundity senescence, and larval cohort seeding." style="display: flex; align-items: center; gap: 6px; cursor: help;">
             <input type="checkbox" id="tog_reproduction" $(toggle_defaults[:reproduction] ? "checked" : "")>
             <span>Reproduction</span>
           </label>
@@ -616,6 +672,13 @@ const c_hab_offset = container.querySelector('#ctrl_hab_offset');
 const c_hab_mult = container.querySelector('#ctrl_hab_mult');
 const c_food_avail = container.querySelector('#ctrl_food_avail');
 const c_k_density = container.querySelector('#ctrl_k_density');
+const c_crowding_box = container.querySelector('#ctrl_crowding_box');
+const c_temp_pref_min = container.querySelector('#ctrl_temp_pref_min');
+const c_temp_pref_opt = container.querySelector('#ctrl_temp_pref_opt');
+const c_temp_pref_max = container.querySelector('#ctrl_temp_pref_max');
+const c_depth_opt = container.querySelector('#ctrl_depth_opt');
+const c_depth_sigma = container.querySelector('#ctrl_depth_sigma');
+const c_max_move = container.querySelector('#ctrl_max_move');
 const c_layer = container.querySelector('#ctrl_layer');
 const c_fstart = container.querySelector('#ctrl_fish_start');
 const c_fend = container.querySelector('#ctrl_fish_end');
@@ -663,15 +726,18 @@ function getSlidersState() {
     unit_meters: parseFloat(c_unit_meters ? c_unit_meters.value : 1.0),
     temp_offset: toff,
     temp_multiplier: tmult,
-    temp_base: toff,
-    temp_amplitude: tmult,
     habitat_offset: hab_off,
     habitat_multiplier: hab_m,
     background_layer: c_layer.value,
     food_availability: favail,
-    food_multiplier: favail,
     benthic_carrying_capacity_density: kdensity,
-    carrying_capacity_density: kdensity,
+    local_crowding_box_size: parseInt(c_crowding_box ? c_crowding_box.value : 0),
+    temp_pref_min: parseFloat(c_temp_pref_min ? c_temp_pref_min.value : -1.5),
+    temp_pref_opt: parseFloat(c_temp_pref_opt ? c_temp_pref_opt.value : 5.0),
+    temp_pref_max: parseFloat(c_temp_pref_max ? c_temp_pref_max.value : 10.0),
+    depth_opt: parseFloat(c_depth_opt ? c_depth_opt.value : 200.0),
+    depth_sigma: parseFloat(c_depth_sigma ? c_depth_sigma.value : 100.0),
+    max_move_m_per_year: parseFloat(c_max_move ? c_max_move.value : 365.0),
     fishing_season_start: parseFloat(c_fstart.value),
     fishing_season_end: parseFloat(c_fend.value),
     fishing_rate: parseFloat(c_frate.value),
@@ -697,7 +763,7 @@ function updateSliders() {
   }
 }
 
-[c_grid, c_unit_meters, c_toffset, c_tmult, c_hab_offset, c_hab_mult, c_food_avail, c_k_density, c_fstart, c_fend, c_frate, c_lsize].forEach(el => {
+[c_grid, c_unit_meters, c_toffset, c_tmult, c_hab_offset, c_hab_mult, c_food_avail, c_k_density, c_crowding_box, c_temp_pref_min, c_temp_pref_opt, c_temp_pref_max, c_depth_opt, c_depth_sigma, c_max_move, c_fstart, c_fend, c_frate, c_lsize].forEach(el => {
   if (el) {
     el.addEventListener('input', updateSliders);
     el.addEventListener('change', updateSliders);
@@ -961,627 +1027,6 @@ function steering_controls_widget(; default_interval::Int = 10, default_years::I
 end
 
 
-# ------------------------------------------------------------------------------
-# 2. Makie Dashboard Plotting Functions (Shared Visual Style)
-# ------------------------------------------------------------------------------
 
-"""
-    plot_bottom_temperature_cycle(lon::Real, lat::Real;
-                                  temp_offset::Real = 0.0,
-                                  temp_multiplier::Real = 1.0,
-                                  phase_day::Real = 80.0) -> Figure
-
-Render the annual bottom temperature cycle (°C) for a chosen geographic location
-(longitude, latitude), accounting for depth-attenuated seasonal amplitude,
-optional climatological offset, and seasonal amplitude multiplier.
-"""
-function plot_bottom_temperature_cycle(
-    lon::Real,
-    lat::Real;
-    temp_offset::Real = 0.0,
-    temp_multiplier::Real = 1.0,
-    phase_day::Real = 80.0,
-    depth::Union{Nothing, Real} = nothing
-)
-    # Regional shelf bathymetric and thermal climatology formulation
-    d_val = if depth !== nothing
-        max(10.0, Float64(depth))
-    else
-        max(10.0, abs(scotian_shelf_regional_elevation(lon, lat)))
-    end
-    mean_t = 2.0 + 2.5 * exp(-((d_val - 150.0)/60.0)^2) + 0.3 * (45.0 - lat) + temp_offset
-    
-    # Seasonal amplitude decays with water depth (shallower banks experience larger seasonal swings)
-    base_amp = max(0.5, 5.0 * exp(-d_val / 100.0))
-    amp = base_amp * temp_multiplier
-
-    days = 1:365
-    temps = [mean_t + amp * sin(2.0 * π * (d - phase_day) / 365.0) for d in days]
-
-    fig = Figure(size = (600, 480))
-    ax = Axis(
-        fig[1, 1],
-        title = @sprintf("Seasonal Bottom Temperature Climatology\n(%.2f°N, %.2f°W | Depth: %.0f m)",
-                         lat, abs(lon), d_val),
-        titlesize = 13,
-        xlabel = "Day of Year",
-        ylabel = "Bottom Temp (°C)",
-        xticks = (
-            [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335],
-            ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        )
-    )
-    
-    # Highlight optimal snowcrab thermal envelope (0 to 4 °C)
-    hspan!(ax, 0.0, 4.0; color = (:teal, 0.12), label = "Preferred Habitat Envelope (0–4°C)")
-    hlines!(ax, [mean_t]; color = :gray50, linestyle = :dash, label = @sprintf("Mean: %.1f°C", mean_t))
-    lines!(ax, collect(days), temps; color = :crimson, linewidth = 2.5, label = "Seasonal Cycle")
-
-    axislegend(ax, position = :rt, framevisible = true, backgroundcolor = (:white, 0.85))
-    return fig
-end
-
-"""
-    plot_dashboard_spatial(model, params; sim_days=0, horizon_days=730, sim_status="STOPPED", background_layer=:habitat_quality) -> Figure
-
-Render the spatial habitat raster (Habitat Quality HSI with `:viridis` colormap, bottom temperature
-with `:thermal`, or seabed depth with `:deep`) overlaid with organism particles colored via `organism_color` and sized via `organism_size`.
-"""
-function plot_dashboard_spatial(
-    model,
-    params;
-    sim_days::Real = 0,
-    horizon_days::Real = 730,
-    sim_status::AbstractString = "STOPPED",
-    background_layer::Symbol = :habitat_quality,
-    exclusion_boxes = nothing
-)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    sub_title = "Day $(day_i) (Yr $(yr_f)) / $(round(Int, horizon_days)) [$(uppercase(sim_status))]"
-
-    grid_dim = size(model.temperature_field)
-    nx, ny = grid_dim[1], grid_dim[2]
-
-    fig = Figure(size = (420, 380))
-    ax = Axis(
-        fig[1, 1],
-        title = "Spatial Habitat & Organism Distribution (Day $(day_i) / Year $(yr_f))\n$(sub_title)",
-        xlabel = "Grid X (cells)",
-        ylabel = "Grid Y (cells)",
-        limits = (0.5, nx + 0.5, 0.5, ny + 0.5),
-        aspect = 1.0,
-        xticks = LinearTicks(5),
-        yticks = LinearTicks(5),
-        titlesize = 13,
-        xlabelsize = 11,
-        ylabelsize = 11,
-        xticklabelsize = 10,
-        yticklabelsize = 10
-    )
-
-    env_layer, colormap, cb_label = if background_layer === :habitat_quality &&
-                                       haskey(abmproperties(model), :habitat_quality_field)
-        (model.habitat_quality_field, :viridis, "Habitat Quality (HSI)")
-    elseif background_layer === :depth &&
-           haskey(abmproperties(model), :depth_field)
-        (model.depth_field, :deep, "Seabed Depth (m)")
-    else
-        (model.temperature_field, :thermal, "Bottom Temperature (°C)")
-    end
-
-    living_orgs = collect(allagents(model))
-    xs = Float32[Float32(a.pos[1]) for a in living_orgs]
-    ys = Float32[Float32(a.pos[2]) for a in living_orgs]
-    szs = Float32[Float32(min(8.0, max(3.0, 2.5 + a.size * 0.045))) for a in living_orgs]
-    cols = String[organism_color(a, params) for a in living_orgs]
-
-    if isempty(living_orgs)
-        agg_pop = get(abmproperties(model), :aggregate_populations, nothing)
-        if agg_pop !== nothing && !isempty(agg_pop.groups)
-            for g in agg_pop.groups
-                g.abundance > 0 || continue
-                push!(xs, Float32(g.pos[1]))
-                push!(ys, Float32(g.pos[2]))
-                push!(szs, Float32(2.5))
-                push!(cols, "#06b6d4")
-            end
-        end
-    end
-
-    exclusion_rects = if exclusion_boxes !== nothing && !isempty(exclusion_boxes)
-        [
-            Rect2f(box.xmin, box.ymin, max(0.1, box.xmax - box.xmin), max(0.1, box.ymax - box.ymin))
-            for box in exclusion_boxes if box.active
-        ]
-    else
-        nothing
-    end
-
-    hm = setup_spatial_panel!(
-        ax, env_layer, xs, ys, szs, cols;
-        colormap = colormap,
-        exclusion_rects = exclusion_rects
-    )
-    Colorbar(fig[1, 2], hm, label = cb_label, ticks = LinearTicks(4))
-
-    if isempty(xs)
-        Label(fig[1, 1], "No living organisms present",
-              color = :gray, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-    return fig
-end
-
-"""
-    plot_dashboard_abundance(agent_df; sim_days=0) -> Figure
-
-Render logarithmic population trajectories for Total, Mature Females, Mature Males,
-and Legal Fishable Males matching `ax_ts_n` in the native Makie GUI.
-"""
-function plot_dashboard_abundance(agent_df::DataFrame; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    fig = Figure(size = (780, 380))
-    ax = Axis(
-        fig[1, 1],
-        title = "Abundance Trajectories (Day $(day_i) / Year $(yr_f))",
-        xlabel = "Time (days)",
-        ylabel = "log10(count)"
-    )
-    
-    if nrow(agent_df) > 0
-        t_hist = agent_df.time
-        n_tot = Float64.(agent_df.length_stage)
-        n_mf = (:count_is_mature_female in propertynames(agent_df)) ?
-            Float64.(agent_df.count_is_mature_female) : zeros(Float64, nrow(agent_df))
-        n_mm = (:count_is_mature_male in propertynames(agent_df)) ?
-            Float64.(agent_df.count_is_mature_male) : zeros(Float64, nrow(agent_df))
-        n_leg = (:count_is_legal_male in propertynames(agent_df)) ?
-            Float64.(agent_df.count_is_legal_male) : zeros(Float64, nrow(agent_df))
-        
-        pts_tot = [Point2f(Float32(t_hist[i]), Float32(log10_count(n_tot[i]))) for i in eachindex(t_hist)]
-        pts_mf  = [Point2f(Float32(t_hist[i]), Float32(log10_count(n_mf[i]))) for i in eachindex(t_hist)]
-        pts_mm  = [Point2f(Float32(t_hist[i]), Float32(log10_count(n_mm[i]))) for i in eachindex(t_hist)]
-        pts_leg = [Point2f(Float32(t_hist[i]), Float32(log10_count(n_leg[i]))) for i in eachindex(t_hist)]
-        
-        setup_abundance_panel!(ax, pts_tot, pts_mf, pts_mm, pts_leg)
-    else
-        Label(fig[1, 1], "Awaiting simulation progression (Day $(day_i))",
-              color = :gray50, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-    return fig
-end
-
-"""
-    plot_dashboard_stages(model, params; sim_days=0) -> Figure
-
-Render instar stage abundance lollipop stems (`stem!`), split 50/50 for unsexed
-egg/aggregate stages and by real counts for individuated stages matching `ax_stage` in `gui.jl`.
-"""
-function plot_dashboard_stages(model, params; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    living_pop = collect(allagents(model))
-    
-    n_agg = params.organism.juvenile_max_stage - 1
-    n_male_st = params.organism.max_stage_male - params.organism.juvenile_max_stage + 1
-    n_fem_st = params.organism.max_stage_female - params.organism.juvenile_max_stage + 1
-    max_stage = params.organism.max_stage_male
-    
-    larval_cnt = larval_stage_count(SpeciesBehaviorImpl())
-    st_labels = [cohort_stage_label(s, params, larval_cnt) for s in 0:max_stage]
-    first_agent_cat = 2 + n_agg
-    n_cats = length(st_labels)
-    
-    fig = Figure(size = (800, 380))
-    ax = Axis(
-        fig[1, 1],
-        title = "Stage Abundance (Day $(day_i) / Year $(yr_f))",
-        xlabel = "Stage",
-        ylabel = "log10(number)",
-        xticks = (collect(1:n_cats), st_labels),
-        xticklabelrotation = pi / 2
-    )
-    
-    stage_base = params.organism.juvenile_max_stage
-    st_male = zeros(Float64, n_male_st)
-    st_fem = zeros(Float64, n_fem_st)
-    local n_eggs_brooded = 0.0
-    for o in living_pop
-        k = o.stage - stage_base + 1
-        if o.sex === male
-            1 <= k <= length(st_male) && (st_male[k] += 1.0)
-        elseif o.sex === female
-            1 <= k <= length(st_fem) && (st_fem[k] += 1.0)
-        end
-        n_eggs_brooded += Float64(o.egg_count)
-    end
-    
-    st_agg = zeros(Float64, n_agg)
-    agg_pop = get(abmproperties(model), :aggregate_populations, nothing)
-    if agg_pop !== nothing
-        for g in agg_pop.groups
-            k = g.stage
-            1 <= k <= length(st_agg) && (st_agg[k] += Float64(g.abundance))
-        end
-    end
-    
-    half_w = 0.21
-    y_egg_half = log10_count(n_eggs_brooded / 2.0)
-    y_agg_half = [log10_count(x / 2.0) for x in st_agg]
-    y_male = [log10_count(x) for x in st_male]
-    y_fem = [log10_count(x) for x in st_fem]
-    
-    base_agg = Float64.(2:(1 + n_agg))
-    base_agent = Float64.(first_agent_cat:(first_agent_cat + max(n_male_st, n_fem_st) - 1))
-    
-    setup_stages_panel!(
-        ax, half_w, base_agg, base_agent, n_male_st, n_fem_st,
-        [y_egg_half], y_agg_half, y_male, y_fem
-    )
-    return fig
-end
-
-"""
-    plot_dashboard_size_density(model, params; sim_days=0) -> Figure
-
-Render probability densities of carapace width for immature and mature components of both
-sexes using Gaussian kernel estimation (`kde_density`, `SIZE_DENSITY_BANDWIDTH_MM = 3.0`)
-alongside the legal size reference line.
-"""
-function plot_dashboard_size_density(model, params; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    fig = Figure(size = (780, 380))
-    ax = Axis(
-        fig[1, 1],
-        title = "Size Frequency by Sex and Maturity (Day $(day_i) / Year $(yr_f))",
-        xlabel = "Size (mm)",
-        ylabel = "Density",
-        limits = (0.0, 165.0, nothing, nothing)
-    )
-    
-    orgs = collect(allagents(model))
-    size_grid = collect(0.0:0.5:165.0)
-    
-    cw_im = Float64[Float64(a.size) for a in orgs if a.sex === male && !a.is_mature]
-    cw_mm = Float64[Float64(a.size) for a in orgs if a.sex === male && a.is_mature]
-    cw_if = Float64[Float64(a.size) for a in orgs if a.sex === female && !a.is_mature]
-    cw_mf = Float64[Float64(a.size) for a in orgs if a.sex === female && a.is_mature]
-    
-    dens_im = kde_density(cw_im, size_grid; bandwidth = SIZE_DENSITY_BANDWIDTH_MM, scale = :probability)
-    dens_mm = kde_density(cw_mm, size_grid; bandwidth = SIZE_DENSITY_BANDWIDTH_MM, scale = :probability)
-    dens_if = kde_density(cw_if, size_grid; bandwidth = SIZE_DENSITY_BANDWIDTH_MM, scale = :probability)
-    dens_mf = kde_density(cw_mf, size_grid; bandwidth = SIZE_DENSITY_BANDWIDTH_MM, scale = :probability)
-    
-    pts_im = [Point2f(Float32(size_grid[i]), Float32(dens_im[i])) for i in eachindex(size_grid)]
-    pts_mm = [Point2f(Float32(size_grid[i]), Float32(dens_mm[i])) for i in eachindex(size_grid)]
-    pts_if = [Point2f(Float32(size_grid[i]), Float32(dens_if[i])) for i in eachindex(size_grid)]
-    pts_mf = [Point2f(Float32(size_grid[i]), Float32(dens_mf[i])) for i in eachindex(size_grid)]
-    
-    setup_size_density_panel!(
-        ax, pts_im, pts_mm, pts_if, pts_mf, params.fishery.legal_size_male
-    )
-    return fig
-end
-
-"""
-    plot_dashboard_ogive(model, params; sim_days=0) -> Figure
-
-Render theoretical maturity ogives (`maturity`), fishery retention selectivity (`selectivity`),
-and realized cross-sectional maturity proportions from living agents.
-"""
-function plot_dashboard_ogive(model, params; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    fig = Figure(size = (800, 380))
-    ax = Axis(
-        fig[1, 1],
-        title = "Maturity Ogive & Fishery Selectivity (Day $(day_i) / Year $(yr_f))",
-        xlabel = "Size (mm)",
-        ylabel = "P(Mature) / Selectivity",
-        limits = (0.0, 165.0, 0.0, 1.05)
-    )
-    
-    living_now = collect(allagents(model))
-    bins = 20.0:10.0:150.0
-    n_bins = length(bins) - 1
-    m_pts = Point2f[]
-    f_pts = Point2f[]
-    for k in 1:n_bins
-        b_low = bins[k]
-        b_high = bins[k + 1]
-        mid = (b_low + b_high) / 2.0
-        m_in_bin = filter(a -> a.sex === male && b_low <= a.size < b_high, living_now)
-        if !isempty(m_in_bin)
-            push!(m_pts, Point2f(mid, count(a -> a.is_mature, m_in_bin) / length(m_in_bin)))
-        end
-        f_in_bin = filter(a -> a.sex === female && b_low <= a.size < b_high, living_now)
-        if !isempty(f_in_bin)
-            push!(f_pts, Point2f(mid, count(a -> a.is_mature, f_in_bin) / length(f_in_bin)))
-        end
-    end
-    
-    setup_ogive_panel!(ax, params.fishery.legal_size_male, m_pts, f_pts)
-    return fig
-end
-
-"""
-    plot_dashboard_macro(agent_df, model_df, annual_df; sim_days=0) -> Figure
-
-Render legal fishable biomass and annual catch time series overlaid with calibrated
-macro-ecological models (Schaefer, Delay-Difference, Leslie) when annual data is available.
-"""
-function plot_dashboard_macro(
-    agent_df::DataFrame,
-    model_df::Union{DataFrame, Nothing},
-    annual_df::DataFrame;
-    sim_days::Real = 0
-)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    fig = Figure(size = (760, 520))
-    ax = Axis(
-        fig[1, 1],
-        title = "Biomass, Catch & Macro-Models (Day $(day_i) / Year $(yr_f))",
-        xlabel = "Simulation Time (days)",
-        ylabel = "Biomass (kg)",
-        titlesize = 16,
-        xlabelsize = 14,
-        ylabelsize = 14,
-        xticklabelsize = 12,
-        yticklabelsize = 12
-    )
-    
-    pts_b = Point2f[]
-    if nrow(agent_df) > 0 && :sum_mass_if_legal_male in propertynames(agent_df)
-        pts_b = [Point2f(Float32(agent_df.time[i]), Float32(agent_df.sum_mass_if_legal_male[i] / 1000.0))
-                 for i in 1:nrow(agent_df)]
-    end
-    
-    pts_c = Point2f[]
-    if model_df !== nothing && nrow(model_df) > 0 && :total_catch_biomass_kg in propertynames(model_df)
-        pts_c = [Point2f(Float32(model_df.time[i]), Float32(model_df.total_catch_biomass_kg[i]))
-                 for i in 1:nrow(model_df)]
-    end
-    
-    pts_obs = Point2f[]
-    pts_sch = Point2f[]
-    pts_dd  = Point2f[]
-    pts_les = Point2f[]
-    l_obs = "Annual Surveyed Biomass"
-    l_sch = "Schaefer Fit"
-    l_dd  = "Delay-Diff Fit"
-    l_les = "Leslie Fit"
-    
-    if nrow(annual_df) >= 3
-        try
-            stage_mat, catch_mat, yrs = extract_annual_stage_matrix(annual_df)
-            les_fit = fit_generalized_leslie_model(stage_mat, catch_mat; years = yrs)
-            m_comp = compare_macro_models(annual_df, les_fit; lag = 1)
-            
-            times_ann = Float64.(annual_df.time)
-            T_ann = length(times_ann)
-            
-            measured_b = (:fishable_male_biomass_kg in propertynames(annual_df)) ?
-                Float64.(annual_df.fishable_male_biomass_kg) : Float64.(m_comp.biomass_obs_kg)
-            pts_obs = [Point2f(Float32(times_ann[i]), Float32(measured_b[i])) for i in 1:T_ann]
-            
-            mw_kg = (:mean_weight_legal_kg in propertynames(annual_df)) ?
-                Float64.(annual_df.mean_weight_legal_kg) : fill(m_comp.mean_component_weight_kg, T_ann)
-            
-            pts_sch = [Point2f(Float32(times_ann[i]), Float32(m_comp.numbers_schaefer[i] * mw_kg[i]))
-                       for i in 1:T_ann]
-            pts_dd  = [Point2f(Float32(times_ann[i]), Float32(m_comp.numbers_delay_diff[i] * mw_kg[i]))
-                       for i in 1:T_ann]
-            pts_les = [Point2f(Float32(times_ann[i]), Float32(m_comp.numbers_leslie[i] * mw_kg[i]))
-                       for i in 1:T_ann]
-            
-            l_sch = m_comp.label_schaefer
-            l_dd  = m_comp.label_delay_diff
-            l_les = m_comp.label_leslie
-        catch
-        end
-    end
-    
-    setup_macro_panel!(
-        ax, pts_b, pts_c, pts_obs, pts_sch, pts_dd, pts_les;
-        label_obs = l_obs, label_sch = l_sch, label_dd = l_dd, label_les = l_les,
-        label_catch = "Cumulative Catch Biomass (kg)")
-    return fig
-end
-
-"""
-    plot_dashboard_stock_recruitment(annual_df; sim_days=0) -> Figure
-
-Render log10 spawner-recruit pairs with parametric Ricker and Beverton-Holt fitted curves
-matching `ax_sr` and `update_sr_fit!` in `gui.jl`.
-"""
-function plot_dashboard_stock_recruitment(annual_df::DataFrame; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-    fig = Figure(size = (760, 520))
-    ax = Axis(
-        fig[1, 1],
-        title = "Stock-Recruitment: Male Component (Day $(day_i) / Year $(yr_f))",
-        xlabel = "log10(Annual Eggs / 2)",
-        ylabel = "log10(Males at Recruitment Stage)",
-        limits = (0.0, 10.0, 0.0, 10.0),
-        titlesize = 16,
-        xlabelsize = 14,
-        ylabelsize = 14,
-        xticklabelsize = 12,
-        yticklabelsize = 12
-    )
-    
-    sr_pts = Point2f[]
-    spawners_raw = Float64[]
-    recruits_raw = Float64[]
-    
-    eggs_col = (:annual_egg_production in propertynames(annual_df)) ?
-        :annual_egg_production : :total_egg_production
-    rec_col = (:recruits_male in propertynames(annual_df)) ?
-        :recruits_male : ((:recruits in propertynames(annual_df)) ? :recruits : nothing)
-    
-    if nrow(annual_df) >= 2 && rec_col !== nothing && eggs_col in propertynames(annual_df)
-        for yr in 1:(nrow(annual_df) - 1)
-            s_val = Float64(annual_df[!, eggs_col][yr]) / 2.0
-            r_val = Float64(annual_df[!, rec_col][yr + 1])
-            if s_val > 0.0 && r_val > 0.0
-                push!(spawners_raw, s_val)
-                push!(recruits_raw, r_val)
-                push!(sr_pts, Point2f(Float32(log10_count(s_val)), Float32(log10_count(r_val))))
-            end
-        end
-    end
-    
-    rk_pts = Point2f[]
-    bh_pts = Point2f[]
-    
-    if !isempty(sr_pts)
-        autolimits!(ax)
-        fit_sr = fit_stock_recruitment(spawners_raw, recruits_raw)
-        if fit_sr.is_fitted
-            s_lo, s_hi = extrema(spawners_raw)
-            span = max(s_hi - s_lo, s_hi * 0.05, eps(Float64))
-            grid_s = range(max(s_lo - 0.1 * span, 0.0), s_hi + 0.5 * span; length = 128)
-            
-            rk = fit_sr.ricker
-            bh = fit_sr.beverton_holt
-            
-            rk_pts = [Point2f(Float32(log10_count(s)), Float32(log10_count(rk.predict(s))))
-                      for s in grid_s if s > 0.0 && rk.predict(s) > 0.0]
-            bh_pts = [Point2f(Float32(log10_count(s)), Float32(log10_count(bh.predict(s))))
-                      for s in grid_s if s > 0.0 && bh.predict(s) > 0.0]
-            
-            a_r = round(rk.alpha; sigdigits = 3)
-            b_r = round(rk.beta; sigdigits = 3)
-            a_b = round(bh.alpha; sigdigits = 3)
-            b_b = round(bh.beta; sigdigits = 8)
-            
-            fit_text = "Ricker: R = $(a_r)·S·exp(-$(b_r)·S)  (R²=$(round(rk.R2, digits=3)))\n" *
-                       "Beverton–Holt: R = $(a_b)·S / (1 + $(b_b)·S)  (R²=$(round(bh.R2, digits=3)))\n" *
-                       "Preferred: $(fit_sr.best_model === :ricker ? "Ricker" : "Beverton–Holt")"
-            Label(fig[1, 1], fit_text, halign = :left, valign = :top,
-                  fontsize = 12, color = :black, tellwidth = false, tellheight = false)
-        end
-        setup_stock_recruitment_panel!(
-            ax, sr_pts, rk_pts, bh_pts;
-            markersize = 11, linewidth = 2.8, labelsize = 12
-        )
-    else
-        Label(fig[1, 1], "Awaiting multi-year annual recruitment data (Day $(day_i))",
-              fontsize = 14, color = :gray50, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-    return fig
-end
-
-"""
-    plot_dashboard_environmental_distributions(model; sim_days::Real = 0) -> Figure
-
-Render empirical frequency distributions (histograms with kernel density envelopes)
-for seabed bathymetric depth, ambient bottom temperature, and realized Habitat
-Suitability Index (HSI) across all grid cells at the current simulation step.
-"""
-function plot_dashboard_environmental_distributions(model; sim_days::Real = 0)
-    day_i = round(Int, sim_days)
-    yr_f = round(sim_days / 365.0, digits = 1)
-
-    mprops = abmproperties(model)
-    d_field = haskey(mprops, :depth_field) ? vec(model.depth_field) : Float64[]
-    t_field = haskey(mprops, :temperature_field) ? vec(model.temperature_field) : Float64[]
-    h_field = haskey(mprops, :habitat_quality_field) ? vec(model.habitat_quality_field) : Float64[]
-
-    d_vals = filter(!isnan, d_field)
-    t_vals = filter(!isnan, t_field)
-    h_vals = filter(!isnan, h_field)
-
-    fig = Figure(size = (840, 270))
-
-    # Panel 1: Bathymetric Depth
-    if !isempty(d_vals)
-        d_min, d_max = extrema(d_vals)
-        d_mean = mean(d_vals)
-        d_span = d_max - d_min
-        ax_d = Axis(
-            fig[1, 1],
-            title = @sprintf("Seabed Depth\n(μ = %.1f m, Δ = %.1f m)", d_mean, d_span),
-            xlabel = "Depth (m)",
-            ylabel = "Cell Frequency",
-            xticks = LinearTicks(4)
-        )
-        if d_span < 1e-4
-            vlines!(ax_d, [d_min], color = :navy, linewidth = 2.5)
-            xlims!(ax_d, max(0.0, d_min - 5.0), d_min + 5.0)
-        else
-            hist!(ax_d, d_vals, bins = 16, color = (:navy, 0.45), strokecolor = :navy, strokewidth = 1.0)
-            pad_d = max(0.5, 0.08 * d_span)
-            xlims!(ax_d, max(0.0, d_min - pad_d), d_max + pad_d)
-        end
-    else
-        ax_d = Axis(fig[1, 1], title = "Seabed Depth", xlabel = "Depth (m)", ylabel = "Cell Frequency")
-        Label(fig[1, 1], "No Depth Data", color = :gray, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-
-    # Panel 2: Ambient Bottom Temperature
-    if !isempty(t_vals)
-        t_min, t_max = extrema(t_vals)
-        t_mean = mean(t_vals)
-        t_span = t_max - t_min
-        ax_t = Axis(
-            fig[1, 2],
-            title = @sprintf("Bottom Temperature\n(μ = %.2f °C, Δ = %.2f °C)", t_mean, t_span),
-            xlabel = "Temperature (°C)",
-            ylabel = "Cell Frequency",
-            xticks = LinearTicks(4)
-        )
-        if t_span < 1e-4
-            vlines!(ax_t, [t_min], color = :firebrick, linewidth = 2.5)
-            xlims!(ax_t, t_min - 0.5, t_min + 0.5)
-        else
-            hist!(ax_t, t_vals, bins = 16, color = (:firebrick, 0.45), strokecolor = :firebrick, strokewidth = 1.0)
-            pad_t = max(0.05, 0.08 * t_span)
-            xlims!(ax_t, t_min - pad_t, t_max + pad_t)
-        end
-    else
-        ax_t = Axis(fig[1, 2], title = "Bottom Temperature", xlabel = "Temperature (°C)", ylabel = "Cell Frequency")
-        Label(fig[1, 2], "No Temperature Data", color = :gray, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-
-    # Panel 3: Habitat Suitability Index (HSI)
-    if !isempty(h_vals)
-        h_min, h_max = extrema(h_vals)
-        h_mean = mean(h_vals)
-        h_span = h_max - h_min
-        ax_h = Axis(
-            fig[1, 3],
-            title = @sprintf("Habitat Suitability (HSI)\n(μ = %.3f, range [%.3f, %.3f])", h_mean, h_min, h_max),
-            xlabel = "HSI [0, 1]",
-            ylabel = "Cell Frequency",
-            limits = (-0.02, 1.02, nothing, nothing),
-            xticks = LinearTicks(4)
-        )
-        if h_span < 1e-4
-            vlines!(ax_h, [h_min], color = :teal, linewidth = 2.5)
-        else
-            # Ensure bins resolve fine structure across realized HSI span
-            calc_bins = round(Int, 25 * max(0.2, h_span))
-            nbins = max(15, min(25, calc_bins))
-            hist!(ax_h, h_vals, bins = nbins,
-                  color = (:teal, 0.45), strokecolor = :teal, strokewidth = 1.0)
-            pad_h = max(0.02, 0.08 * h_span)
-            xlims!(ax_h, max(0.0, h_min - pad_h), min(1.0, h_max + pad_h))
-        end
-    else
-        ax_h = Axis(fig[1, 3], title = "Habitat Suitability (HSI)", xlabel = "HSI [0, 1]", ylabel = "Cell Frequency")
-        Label(fig[1, 3], "No HSI Data", color = :gray, halign = :center, valign = :center,
-              tellwidth = false, tellheight = false)
-    end
-
-    return fig
-end
+# Dashboard CairoMakie plot builders
+include("dashboard_plots.jl")

@@ -19,7 +19,7 @@ Common options:
     --seed <Int>        Random number generator seed (default: 1234)
     --plot <Bool>       Generate and save visualization plots
     --animate <Bool>    Generate and record a spatial animation
-    --gui <Bool>        Launch interactive real-time GLMakie GUI dashboard
+    --html <Bool>       Launch the standalone interactive HTML browser dashboard
     --output_dir <Path> Directory to save generated figures (default: outputs)
     --help              Print this help message
 """
@@ -29,7 +29,6 @@ using Random
 using Statistics
 using DataFrames
 using CairoMakie
-using GLMakie
 
 # Activate environment and load TethysBio
 using TethysBio

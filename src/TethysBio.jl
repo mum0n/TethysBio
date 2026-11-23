@@ -13,6 +13,7 @@ using Random
 using Statistics
 using Parquet2
 using Interpolations
+using Tethys
 using Zarr
 
 const _PROJECT_ROOT = normpath(joinpath(@__DIR__, ".."))
@@ -24,17 +25,17 @@ include("dashboard_shared.jl")
 using .DashboardShared
 include("project_paths.jl")
 include("environmental_io.jl")
+include("hsi.jl")
 include("organism_dynamics.jl")
 include("species.jl")
 include("simulation.jl")
 include("assimilation.jl")
 include("analysis.jl")
 include("visualization.jl")
-include("gui.jl")
 include("cli.jl")
 include("web_dashboard.jl")
 using .WebDashboard
-include("notebook_support.jl")
+include("dashboard_widgets.jl")
 
 
 # Export types and enums
@@ -75,6 +76,7 @@ export shell_age_years, individuation_stage
 export NamedAggregate, total_sum
 export total_benthic_abundance, empirical_measured_abundance, benthic_carrying_capacity, benthic_density_feedback
 export shell_condition, min_intermolt_days, required_degree_days
+export arrhenius_rate, arrhenius_hatch_rate, arrhenius_degree_day_increment
 export step_aggregate_groups!, perform_development!, perform_reproduction!
 export calculate_habitat_suitability
 
@@ -84,9 +86,12 @@ export build_habitat_quality_field, build_geodata_environmental_fields
 export default_agent_observations
 export organism_disperse!, nagents, allagents, abmrng, safe_mean, safe_sum
 export default_ibm_configuration, load_ibm_configuration, save_ibm_configuration
+export evaluate_bioenergetic_scope, build_cube_hsi_evaluator
+export build_monthly_hsi_matrix, load_hsi_bundle, load_hsi_jld2, reshard_hsi_field
 export TethysBio_store_root, environmental_store_dir, environmental_input_status
 export tethysbio_project_path, scotian_shelf_regional_elevation
 export assimilate_environmental_inputs, read_assimilated_environment
+export movement_store_dir, read_assimilated_movement_stats, assimilate_movement_parameters
 export parameter_struct_defaults
 export config_field_types, config_field_type, coerce_config_value
 export struct_from_config, coerce_to_declared, try_coerce_to_declared, to_number
@@ -122,12 +127,11 @@ export fmt_param
 export organism_color, organism_size, organism_marker, organism_heatarray
 export plot_abm_summary, animate_organism_simulation
 export plot_functional_relationships
-export launch_organism_gui, close_gui!, IBMGuiState, step_gui_simulation!
 export create_empty_annual_data
 export COUNT_PLOT_FLOOR, log10_count, GUI_EARLY_STAGES
 export kde_density, SIZE_DENSITY_BANDWIDTH_MM, SEX_DENSITY_ALPHA
 export cohort_stage_label
-export rescan_config!, flatten_toml, config_diff, RESCAN_IMMUTABLE
+export flatten_toml, config_diff, RESCAN_IMMUTABLE
 export calendar_month, CALENDAR_MONTH_END
 export parse_cli_args, run_ibm_cli, julia_main, launch_web_dashboard
 export print_simulation_report, print_save_step_outputs, generate_summary_plots
@@ -149,6 +153,8 @@ export plot_bottom_temperature_cycle
 export plot_dashboard_spatial, plot_dashboard_abundance, plot_dashboard_stages
 export plot_dashboard_size_density, plot_dashboard_ogive, plot_dashboard_macro
 export plot_dashboard_stock_recruitment, plot_dashboard_environmental_distributions
+export evaluate_bioenergetic_scope, build_cube_hsi_evaluator
+export build_monthly_hsi_matrix, load_hsi_bundle, load_hsi_jld2, reshard_hsi_field
 export TethysBio
 
 end # module TethysBio
