@@ -1,8 +1,8 @@
 # To run the web-version: 
 
-https://mum0n.github.io/TethysDrift/
+https://mum0n.github.io/agentsnowcrab/
 
-(note this is not identical, some features had to be simplified)
+(note this is not identical to TethysBio, some features had to be simplified for it to run on the web)
 
 
 # Individual and Agent Based Models (TethysBio)
