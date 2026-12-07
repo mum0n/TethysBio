@@ -9,11 +9,11 @@ bathymetric isobaths and programmatically audited against both bathymetry and
 coastline polygons to ensure zero land crossings.
 
 Run from the workspace root:
-    julia --project=TethysDrift TethysDrift/scripts/plot_nw_atlantic_currents.jl
+    julia --project=. scripts/plot_nw_atlantic_currents.jl
 """
 
 using CairoMakie
-using JSON3
+using JSON
 using NCDatasets
 using Tethys
 
@@ -545,7 +545,7 @@ function draw_orthographic_globe_inset!(
     lat_lims::Tuple{Float64, Float64};
     lon_c::Float64 = -62.0,
     lat_c::Float64 = 42.0,
-    geojson_path::AbstractString = "TethysDrift/scripts/cache/ne_110m_land.geojson",
+    geojson_path::AbstractString = "data/cache/ne_110m_land.geojson",
     col_globe_ocean = RGBf(0.84, 0.91, 0.96),
     col_globe_land  = RGBf(0.95, 0.935, 0.90),
     col_globe_coast = RGBf(0.42, 0.48, 0.54),
@@ -592,15 +592,15 @@ function draw_orthographic_globe_inset!(
 
     # Global continents from Natural Earth 110m GeoJSON
     if isfile(geojson_path)
-        fc = JSON3.read(read(geojson_path, String))
-        for feat in fc[:features]
-            geom = feat[:geometry]
-            gtype = String(geom[:type])
+        fc = JSON.parse(read(geojson_path, String))
+        for feat in fc["features"]
+            geom = feat["geometry"]
+            gtype = String(geom["type"])
             rings = Vector{Any}()
             if gtype == "Polygon"
-                push!(rings, geom[:coordinates][1])
+                push!(rings, geom["coordinates"][1])
             elseif gtype == "MultiPolygon"
-                for poly_coords in geom[:coordinates]
+                for poly_coords in geom["coordinates"]
                     push!(rings, poly_coords[1])
                 end
             end
@@ -652,7 +652,7 @@ end
 # ---------------------------------------------------------------------------
 
 function render_nw_atlantic_map(
-    out_png::AbstractString = "TethysDrift/docs/nw_atlantic_maritimes_circulation.png"
+    out_png::AbstractString = "media/nw_atlantic_maritimes_circulation.png"
 )
     lon_lims = (-71.0, -43.0)
     lat_lims = (37.0, 53.0)
@@ -711,7 +711,7 @@ function render_nw_atlantic_map(
     )
 
     # 1. Full-domain ETOPO bathymetry regridded onto LCC & masked to conic sector
-    etopo_path = "TethysDrift/scripts/cache/nwa_etopo.nc"
+    etopo_path = "data/cache/nwa_etopo.nc"
     isfile(etopo_path) || error("Missing regional ETOPO cache at $(etopo_path)")
     ds = NCDataset(etopo_path)
     b_lon = Float64.(Array(ds["longitude"]))

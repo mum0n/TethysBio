@@ -138,7 +138,7 @@ export print_simulation_report, print_save_step_outputs, generate_summary_plots
 export display_cli_help
 export Figure
 
-# Export shared dashboard setup kernels and notebook functions
+# Export shared dashboard setup kernels and dashboard functions
 export setup_spatial_panel!, setup_abundance_panel!, setup_stages_panel!
 export setup_size_density_panel!, setup_ogive_panel!, setup_macro_panel!
 export setup_stock_recruitment_panel!

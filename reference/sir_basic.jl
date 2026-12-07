@@ -146,7 +146,7 @@ if (0 < 0)
     # julia_install_package_if_needed("Optim")
     # julia_installed_package("Optim")
 
-    julia_source("/home/jae/models/abm/sir_basic.jl")  # load julia functions
+    julia_source(joinpath(@__DIR__, "sir_basic.jl"))  # load julia functions
 
     # run 1 iteration to test
     o = julia_eval( "data, _ = run!(model, agent_step!, 1; adata = to_collect) ")

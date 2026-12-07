@@ -4377,15 +4377,7 @@ include("test_fixtures.jl")
 
 
 
-        # Interface modes: notebook, html, gui
-
-
-
-        args_nb = parse_cli_args(String["--notebook"])
-
-
-
-        @test get(args_nb, :notebook, false) == true
+        # Interface modes: html, gui
 
 
 

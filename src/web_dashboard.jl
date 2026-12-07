@@ -2,7 +2,7 @@
     src/web_dashboard.jl
 
 Standalone browser dashboard for the organism Individual-Based Model (IBM),
-powered by Bonito and CairoMakie. It does not start Pluto or load a notebook.
+powered by Bonito and CairoMakie. It does not start an external notebook server.
 """
 
 module WebDashboard

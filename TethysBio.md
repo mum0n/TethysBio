@@ -74,9 +74,13 @@ The source repository is organized into focused, modular components:
 ```
 TethysBio/
 ├── Project.toml              # Dependencies and compatibility bounds
-├── docs/
-│   ├── TethysBio.md             # Architecture and API reference (this file)
-│   └── deep_check_2026-10.md # Methodological audit of documentation claims (2026-10)
+├── Makefile                  # Pandoc build targets for PDF, HTML, DOCX and EPUB
+├── TethysBio.md              # Architecture and API reference (this file)
+├── references.bib            # BibTeX bibliography
+├── snowcrab_ibm_research_paper.md # Full model specification and research paper
+├── media/                    # Hand-drawn and generated figures (PNG)
+├── data/                     # Environmental stores and companion datasets (.dat)
+├── R/                        # R port of the model and Shiny dashboard (agentcrabr)
 ├── src/
 │   ├── TethysBio.jl                  # Module definition, includes, and exported public APIs
 │   ├── types.jl                      # Core type system: Organism, StageDefinition, IBMParameters
@@ -89,7 +93,7 @@ TethysBio/
 │   ├── environmental_io.jl           # Local bathymetry, hydrography, and coastline loaders
 │   ├── hsi.jl                        # Habitat suitability index cubes and bioenergetic scope
 │   ├── dashboard_shared.jl           # Shared AOI, stage-cohort, and TOML scenario export helpers
-│   ├── dashboard_widgets.jl          # Shared widget and Pluto notebook control builders
+│   ├── dashboard_widgets.jl          # Shared widget control builders
 │   ├── dashboard_plots.jl            # Standalone CairoMakie dashboard plot renderers
 │   ├── analysis.jl                   # KDE, IRLS logistic fits, demographic & stock-recruitment analysis
 │   ├── analysis_io.jl                # Parquet/TOML simulation result persistence and annual production
@@ -98,7 +102,6 @@ TethysBio/
 │   ├── analysis_empirical.jl         # Multivariate empirical survey covariance and trait sampling
 │   ├── visualization.jl              # Diagnostic figures and video animations (CairoMakie)
 │   ├── visualization_panels.jl       # Multi-panel diagnostic plot layouts
-│   ├── gui.jl                        # Real-time interactive 4-tab desktop GUI (GLMakie)
 │   └── web_dashboard.jl              # Browser-based interactive 4-tab dashboard (Bonito)
 ├── configs/
 │   ├── default.toml                  # Every declared parameter, at its struct default
@@ -106,12 +109,10 @@ TethysBio/
 ├── scripts/
 │   ├── organism_ibm.jl               # CLI simulation application
 │   ├── organism_orchestrator.jl      # Parameter variation and calibration orchestrator
+│   ├── research_workflow.jl         # Non-interactive run, dashboard export, macro fitting, criteria
 │   ├── fetch_environmental.jl        # ETOPO/WOA23 and coastline ingestion CLI
 │   ├── fit_macro_models.jl           # Post-hoc macro-model fitting CLI for saved results
 │   └── check_js_parity.jl            # Automated parameter parity check against agentsnowcrab
-├── notebooks/
-│   ├── README.md             # Pluto launch and headless-run instructions
-│   └── TethysBioNotes.jl        # Pluto research notebook
 └── test/
     ├── runtests.jl           # Suite entry point: biology, macro, config, simulation, habitat, html, vis
     ├── test_fixtures.jl      # Shared fixtures and synthetic datasets
@@ -123,6 +124,8 @@ TethysBio/
     ├── test_config_parameters.jl
     └── test_visualization_gui.jl
 ```
+
+The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the parity constants, and `docs/abm_methods.txt` records the `ABM` package API.
 
 ### Component Roles
 
@@ -137,14 +140,13 @@ TethysBio/
 | [`src/environmental_io.jl`](src/environmental_io.jl) | Loads local Parquet, JLD2, and Zarr environmental stores, resolves bathymetry and monthly hydrography paths, and maps coastline geometries. |
 | [`src/assimilation.jl`](src/assimilation.jl) | Assimilates environmental inputs into the package-local store under data/. |
 | [`src/dashboard_shared.jl`](src/dashboard_shared.jl) | Provides shared AOI climatology/bounds helpers, baseline stage distributions, cohort partitioning, and TOML scenario export (`export_scenario_toml`). |
-| [`src/dashboard_widgets.jl`](src/dashboard_widgets.jl) & [`src/dashboard_plots.jl`](src/dashboard_plots.jl) | Standardized HTML/JS widget builders (domain picker, steering sliders, transport bar) and standalone CairoMakie dashboard plot panels for Pluto notebooks and web views. |
+| [`src/dashboard_widgets.jl`](src/dashboard_widgets.jl) & [`src/dashboard_plots.jl`](src/dashboard_plots.jl) | Standardized HTML/JS widget builders (domain picker, steering sliders, transport bar) and standalone CairoMakie dashboard plot panels for web views. |
 | [`src/analysis.jl`](src/analysis.jl) & `src/analysis_*.jl` | Modularized analysis layer: kernel density estimation and IRLS logistic ogives (`analysis.jl`), Parquet/TOML persistence (`analysis_io.jl`), Schaefer and delay-difference fitting with Mohn's $\rho$ (`analysis_surplus.jl`), generalized Leslie matrices and diagnostic criteria (`analysis_leslie_criteria.jl`), and multivariate survey covariance (`analysis_empirical.jl`). |
 | [`src/visualization.jl`](src/visualization.jl) & [`src/visualization_panels.jl`](src/visualization_panels.jl) | Generates executive diagnostic figures, maturity ogives, stock-recruitment plots, and video animations via CairoMakie (`Figure` output). |
-| [`src/gui.jl`](src/gui.jl) | Provides interactive real-time 4-tab desktop steering GUI with reactive particle streaming, parameter steering, MPA exclusion editing, and macro-ecological model fitting via GLMakie (`launch_organism_gui`). |
 | [`src/web_dashboard.jl`](src/web_dashboard.jl) | Serves the browser-based Bonito 4-tab interactive dashboard (`launch_web_dashboard`) synchronized with `DashboardShared`, supporting live parameter steering, AOI selection, and MPA exclusion zones. |
-| [`scripts/fit_macro_models.jl`](../scripts/fit_macro_models.jl) | Post-hoc CLI fitting Schaefer and delay-difference macro models to saved simulation results — whole population and fishable component — with optional retrospective analysis and Mohn's ρ. |
-| [`scripts/check_js_parity.jl`](../scripts/check_js_parity.jl) | Verifies scalar and array parameter parity between `configs/snowcrab.toml` and `agentsnowcrab/src/config/parameters.js`. |
-| [`notebooks/TethysBioNotes.jl`](../notebooks/TethysBioNotes.jl) | Pluto research notebook walking the model's life history, calibration, macro fitting and outputs through the `dashboard_widgets.jl` and `dashboard_plots.jl` interfaces. |
+| [`scripts/fit_macro_models.jl`](scripts/fit_macro_models.jl) | Post-hoc CLI fitting Schaefer and delay-difference macro models to saved simulation results — whole population and fishable component — with optional retrospective analysis and Mohn's ρ. |
+| [`scripts/check_js_parity.jl`](scripts/check_js_parity.jl) | Verifies scalar and array parameter parity between `configs/snowcrab.toml` and `agentsnowcrab/src/config/parameters.js`. |
+| [`scripts/research_workflow.jl`](scripts/research_workflow.jl) | Non-interactive research workflow: loads the snow crab configuration with fixed steering overrides, runs the IBM, exports dashboard figures to `media/`, fits the Schaefer, delay-difference and Leslie models, and evaluates the five calibration criteria. |
 
 ---
 
@@ -576,9 +578,9 @@ CairoMakie throughout:
 
 ---
 
-### 6.9 Interactive Dashboards (`src/gui.jl`, `src/web_dashboard.jl`, `src/dashboard_shared.jl`)
+### 6.9 Interactive Dashboard (`src/web_dashboard.jl`, `src/dashboard_shared.jl`)
 
-Interactive exploration is provided through two synchronized interfaces built on shared AOI, stage-distribution, and TOML scenario-export utilities in `DashboardShared` (`export_scenario_toml`, `DEFAULT_STAGE_DISTRIBUTION`, `map_stage_distribution_to_cohorts`). For desktop sessions, `launch_organism_gui(; display_window=true, config_path="")` (with a `config::Dict{Symbol, Any}` overload) opens the GLMakie interface managed by `IBMGuiState` and stepped via `step_gui_simulation!(state, days)`, supporting live parameter steering, spatial MPA exclusion editing, and macro-model refitting. For browser sessions, `WebDashboard.launch_web_dashboard` serves a Bonito interface backed by the same scenario parameters and MPA exclusion-zone state.
+Interactive exploration is provided through the browser interface built on shared AOI, stage-distribution, and TOML scenario-export utilities in `DashboardShared` (`export_scenario_toml`, `DEFAULT_STAGE_DISTRIBUTION`, `map_stage_distribution_to_cohorts`). `WebDashboard.launch_web_dashboard` serves a Bonito interface backed by those scenario parameters and MPA exclusion-zone state, with widget builders and plot panels supplied by `dashboard_widgets.jl` and `dashboard_plots.jl`.
 
 ---
 
@@ -651,8 +653,8 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `initial_age_first_stage`| `3.0` | Stage offset for initial age assignment. | `simulation.jl` |
 | | `initial_age_jitter_days`| `90.0` | Uniform random jitter applied to seeded individual age. | `simulation.jl` |
 | | `initial_degree_days_min/max`| `50.0`, `300.0`| Range of pre-ecdysial degree-days assigned to seeded agents. | `simulation.jl` |
-| **`[environment]`** | `temp_offset` | `0.0` | Additive temperature control: bottom-water mean in synthetic mode, anomaly on top of the hydrographic mean in local environmental mode (°C). | `simulation.jl`, `simulation_step.jl`, `cli.jl`, `gui.jl` |
-| | `temp_multiplier` | `1.0` | Multiplicative temperature control: seasonal oscillation amplitude in synthetic mode; scales seasonal anomalies. | `simulation.jl`, `simulation_step.jl`, `cli.jl`, `gui.jl` |
+| **`[environment]`** | `temp_offset` | `0.0` | Additive temperature control: bottom-water mean in synthetic mode, anomaly on top of the hydrographic mean in local environmental mode (°C). | `simulation.jl`, `simulation_step.jl`, `cli.jl` |
+| | `temp_multiplier` | `1.0` | Multiplicative temperature control: seasonal oscillation amplitude in synthetic mode; scales seasonal anomalies. | `simulation.jl`, `simulation_step.jl`, `cli.jl` |
 | | `temp_base_degreedays` | `-1.5` | Baseline temperature $T_0$ (°C) anchoring reference daily degree-days $(T_{\text{ref}} - T_0)$ in `arrhenius_degree_day_increment`. | `species.jl`, `organism_dynamics.jl`, `simulation_step.jl` |
 | | `food_max` | `10.0` | Carrying capacity ceiling on local benthic food density. | `simulation.jl`, `simulation_step.jl` |
 | | `food_replenishment_rate`| `0.1` | Daily food renewal rate ($d^{-1}$). | `simulation_step.jl` |
@@ -662,8 +664,8 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `half_saturation_food` | `2.0` | Forage concentration where intake is at 50% saturation. | `organism_dynamics.jl`, `simulation.jl` |
 | | `assimilation_efficiency`| `0.75` | Gross energetic assimilation fraction from ingested food. | `organism_dynamics.jl` |
 | | `habitat_quality_mean/sd`| `0.5`, `0.1` | Gaussian background parameters for habitat suitability index (HSI). | `simulation.jl` |
-| | `habitat_offset` | `0.0` | Additive habitat control: spatial-noise mean in synthetic mode (falling back to `habitat_quality_mean` when 0.0), added after scaling in local environmental mode. | `simulation.jl`, `gui.jl` |
-| | `habitat_multiplier` | `1.0` | Multiplicative habitat control: scales the synthetic noise SD or the HSI field before the offset is applied. | `simulation.jl`, `gui.jl` |
+| | `habitat_offset` | `0.0` | Additive habitat control: spatial-noise mean in synthetic mode (falling back to `habitat_quality_mean` when 0.0), added after scaling in local environmental mode. | `simulation.jl` |
+| | `habitat_multiplier` | `1.0` | Multiplicative habitat control: scales the synthetic noise SD or the HSI field before the offset is applied. | `simulation.jl` |
 | | `habitat_temperature_optimum`| `2.5` | Preferred temperature for spatial dispersal taxis (°C). | `simulation.jl` |
 | | `habitat_temperature_sigma`| `1.5` | Width of thermal preference curve for dispersal. | `simulation.jl` |
 | | `habitat_food_weight` | `0.5` | Relative weighting of local food availability vs temperature in taxis. | `simulation.jl` |
@@ -680,7 +682,7 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `geodata_input_dir` | `"inputs"` | Project-local cache directory for downloaded inputs. | `simulation.jl` |
 | | `geodata_store_dir` | `"data/environmental"` | Project-local environmental data directory written by `assimilate_environmental_inputs`. | `simulation.jl`, `assimilation.jl` |
 | **`[organism]`** | `max_stage_male/female` | `19`, `16` | Terminal developmental stage ceilings (instar 16 and 13 + 3 pelagic). | `types.jl`, `organism_dynamics.jl`, `simulation.jl` |
-| | `stage_labels` | Vector | Consistent plot and axis labels across the full life cycle. | `types.jl`, `gui.jl`, `visualization.jl` |
+| | `stage_labels` | Vector | Consistent plot and axis labels across the full life cycle. | `types.jl`, `visualization.jl` |
 | | `metabolic_rate_base` | `0.01` | Basal metabolic scaling coefficient at reference temperature `hatch_temp_ref` (3.0 °C). | `organism_dynamics.jl` |
 | | `intake_rate_base` | `0.05` | Maximum daily ingestion rate coefficient. | `organism_dynamics.jl` |
 | | `metabolic_mass_exponent`| `0.75` | Kleiber allometric scaling exponent on body mass. | `organism_dynamics.jl` |
@@ -797,23 +799,17 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 
 > **Status (2026-10-23):** every finding below has been addressed in `src/`, `configs/`
 > and the documentation, and the fixes are covered by the test suite's current
-> baseline. This section is kept as the dated audit record. The resolution of each
-> finding, the re-audit results, and corrections to three of the audit's own claims —
-> M8 (the damping-ratio row had the standard convention backwards: the code's
-> ρ = λ₁/|λ₂| ≥ 1 is the textbook Caswell 2001 §9.1 definition, "larger is faster"),
-> M2 (the denominator is benthic-only and the per-cell rounding is intentional) and
-> M12 (stage-column parity holds on the empty-results path) — are recorded in
-> **[`docs/deep_check_2026-10.md`](deep_check_2026-10.md)** §10 and the 2026-10-23
-> addendum in §11.
+> baseline. This section is kept as the dated audit record. Three of the audit's own
+> claims were corrected during re-audit: M8 (the damping-ratio row had the standard
+> convention backwards: the code's ρ = λ₁/|λ₂| ≥ 1 is the textbook Caswell 2001 §9.1
+> definition, "larger is faster"), M2 (the denominator is benthic-only and the
+> per-cell rounding is intentional) and M12 (stage-column parity holds on the
+> empty-results path).
 
 A full audit of `src/`, `configs/` and `test/` was carried out on 2026-10-22:
 every module was read in full, cross-module call graphs were traced, the
 third-party contracts the model depends on were verified against the installed
 package sources, and the critical findings were reproduced by execution.
-
-The complete report — with file-and-line references, reproductions, and the
-justification for each judgement — is in
-**[`docs/deep_check_2026-10.md`](deep_check_2026-10.md)**.
 
 **Summary of the audit:** 3 critical, 22 major and 31 minor findings, plus 3
 places where a docstring and the code disagree. The package's biology and
@@ -827,7 +823,7 @@ layer.
 |---|---|---|---|
 | **C1** | `src/simulation.jl:1597` | The fishery harvest path reads `model.properties`, which is not a model field. Agents.jl 7.1.0 resolves model properties out of the properties container (`core/model_abstract.jl:120`), so this is a lookup of the key `:properties` and raises `KeyError: key :properties not found`. Any run with a fishery enabled aborts on the first in-season day. | Reproduced by execution; also fails in the project's own suite at `test/test_config_parameters.jl:364`. The correct accessor `abmproperties(model)` is used at `src/simulation.jl:1626` and `:1715`. |
 | **C2** | `src/assimilation.jl:216`, `:188`, `:110-123` | `assimilate_environmental_inputs` never writes the hydrography artefact it reports as written: the `:woa23` provider returns interpolators and paths, not a `GeoDataset`, so `ds_hydro isa GeoDataset` is false. The writer, the presence check and the reader use three different names, so `read_assimilated_environment` raises "no [:hydrography]" immediately after a successful assimilation. | `src/environmental_io.jl` (return contract), (artefact naming) vs `src/assimilation.jl:188` (writer), `:110-123` (presence check), `src/simulation.jl:770` (reader). |
-| **C3** | `src/simulation.jl:960` | `GridSpace(grid)` defaults to `periodic = true` in Agents.jl 7.1.0, so `nearby_positions` returns *wrapped* neighbours and dispersal can move an organism from one side of the domain to the other in one step — including across the no-take / fished partition, which is defined on the x index. | The model's own type parameter records it: `StandardABM{GridSpace{2, true}, ...}`. Default at `~/.julia/packages/Agents/lKaNl/src/spaces/grid_single.jl:22,35`; consumer at `src/simulation.jl:1415`. |
+| **C3** | `src/simulation.jl:960` | `GridSpace(grid)` defaults to `periodic = true` in Agents.jl 7.1.0, so `nearby_positions` returns *wrapped* neighbours and dispersal can move an organism from one side of the domain to the other in one step — including across the no-take / fished partition, which is defined on the x index. | The model's own type parameter records it: `StandardABM{GridSpace{2, true}, ...}`. Default at `Agents.jl/src/spaces/grid_single.jl:22,35`; consumer at `src/simulation.jl:1415`. |
 
 ### 8.2 Major findings
 
@@ -840,7 +836,7 @@ layer.
 | M5 | `src/organism_dynamics.jl:674-690`, `src/simulation.jl:1096` | `current_day_of_year`'s documented fallback is unreachable — `:day_of_year` is always present — so the GUI-tick path reads a stale calendar. |
 | M6 | `src/simulation.jl:962-966` | The seed actually used is never written to `params.simulation.seed`. |
 | M7 | `src/analysis.jl:1509,1563` | `optimize_blocks` lacks the "every trial was penalised" guard that `optimize_model` has, so a wholly diverging Leslie fit is reported as a successful one. |
-| M8 | `src/analysis.jl:2700-2703` | The Leslie damping ratio is inverted: λ₁/\|λ₂\| instead of \|λ₂\|/λ₁ (Caswell 2001, §9.1). *(Row corrected 2026-10-23: the code's λ₁/\|λ₂\| ≥ 1 **is** the standard §9.1 damping ratio — larger means faster convergence — and this finding was a mis-statement of the convention; see [`deep_check_2026-10.md`](deep_check_2026-10.md) §11.)* |
+| M8 | `src/analysis.jl:2700-2703` | The Leslie damping ratio is inverted: λ₁/\|λ₂\| instead of \|λ₂\|/λ₁ (Caswell 2001, §9.1). *(Row corrected 2026-10-23: the code's λ₁/\|λ₂\| ≥ 1 **is** the standard §9.1 damping ratio — larger means faster convergence — and this finding was a mis-statement of the convention.)* |
 | M9 | `src/analysis.jl:3574-3575`, `:3933-3937` | The calibrated maturity curve applies the temperature response twice (fitted logit term *and* an L50 shift), and the reported (L50, slope) is not the fitted curve. |
 | M10 | `src/analysis.jl:3759-3761`, `:3929` | The maturity fallback stores a mm/°C quantity in a dimensionless logit-coefficient slot. |
 | M11 | `src/analysis.jl:687-712` | The Ricker and Beverton-Holt predictors stop reproducing the fitted line when the slope is non-positive, so R²/AIC/`best_model` are computed on a curve that was not fitted. |
@@ -850,7 +846,6 @@ layer.
 | M15 | `src/types.jl:913`, `src/simulation.jl:1127` | `no_take_proportion` is declared and read but absent from both TOML files, so the no-take line is not configurable. Fails at `test/test_config_parameters.jl:244`. |
 | M16 | `src/visualization.jl:54-58`, `:614-619` | The mature-adult series is never plotted: the guarded column `count_is_adult` does not exist in the observation schema. |
 | M17 | `src/visualization.jl:860-861` | `round(Int, bh.R_max)` throws `InexactError` when `R_max = Inf` (a non-positive fitted slope), aborting the whole plot export. |
-| M18 | `src/gui.jl:2179-2212`, `:1791-1813` | GUI "Reset" does not clear the snapshot cache, so "Restore Year" can reinstate the previous run's model. |
 | M19 | `src/assimilation.jl:190-203`, `:229-243` | The manifest records a product and a domain that the copied hydrography artefact does not have. |
 | M20 | `src/simulation.jl:1799-1802` | The food field is not clamped, so it goes negative for `dt > 1/replenishment_rate`. |
 | M21 | `src/simulation.jl:1611-1637` | A caught-and-released organism skips dispersal and reproduction for the rest of the step. |
@@ -860,8 +855,7 @@ layer.
 
 `julia --project=. test/runtests.jl config` reports
 `1456 passed, 4 failed, 3 errored`. The failures correspond to C1, M14, M15
-and M22; the full mapping is tabulated in
-[`docs/deep_check_2026-10.md` §7](deep_check_2026-10.md#7-current-test-suite-failures-baseline).
+and M22.
 
 ### 8.4 Reproducing the findings
 
@@ -879,3 +873,50 @@ scratch/verify_cli.jl       # the --temp_base / --temp_amplitude alias behaviour
 Work addressing the audit findings proceeds in logical dependency order. The primary resolution focuses on critical operational defects: correcting the properties lookup in the fishery harvest path (C1) and establishing non-periodic grid space boundaries (C3) to prevent artificial spatial wrapping. Next, the phase sequence between agent stepping and model stepping is harmonized (M3), followed by aligning initial cohort vectors with stage indices and validating seed sums (M1, M2).
 
 Subsequent updates restore legacy command-line argument aliases and ensure parity between parameter structs and TOML configuration files (M14, M15, M22). In the statistical and analytical layer, convergence criteria in macro-model optimization are strengthened and stage decomposition routines are verified (M7 through M12). Finally, plotting schemas are updated to ensure demographic telemetry fields match observation keys (M16, M17, M21), and environmental data assimilation contracts are formalized to guarantee consistent project-local storage and retrieval (C2, M19).
+
+---
+
+## 9. Research Workflow
+
+The end-to-end research workflow is implemented as a plain script, [`scripts/research_workflow.jl`](scripts/research_workflow.jl), run from the project root with `julia --project=. scripts/research_workflow.jl`. It replaces the former Pluto notebook: configuration, execution, dashboard export, macro-ecological fitting, and calibration assessment are ordinary function calls with fixed steering constants declared at the top of the file. The full model specification is given in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md).
+
+### 9.1 Configuration and steering
+
+The script loads `configs/snowcrab.toml` through `load_ibm_configuration`, overrides the grid, horizon, temperature and habitat modifiers, no-take proportion, and process toggles, then calls `sync_grid_dimensions!` so grid-derived entries remain consistent. Initial stage abundances are mapped to the aggregate, male, and female cohort vectors through `DashboardShared.map_stage_distribution_to_cohorts`; the no-take proportion partitions the x axis into a protected leftmost fraction and a harvested remainder.
+
+### 9.2 Area-of-interest environmental lookup
+
+Seabed depth over a 1000 m square around the selected coordinates is estimated by `estimate_aoi_bathymetry`. `DashboardShared.aoi_bottom_temperature` evaluates the regional shelf climatology at the mean depth, and `DashboardShared.aoi_habitat_suitability` maps temperature and depth to the Habitat Suitability Index (HSI) under the configured multipliers and offsets.
+
+### 9.3 Execution and persistence
+
+`initialize_model` constructs the lattice from the AOI depth grid, `run_simulation` advances the IBM while collecting the default agent observations and the model-level egg-production, recruitment, and catch series, and `extract_annual_production` reduces the daily records to annual production. Completed runs are written under `data/results` by `save_simulation_results`; the interactive cache used by the former notebook (`scratch/saved_ibm_run.jld2`) is no longer consulted.
+
+### 9.4 Dashboard figures
+
+The script exports the dashboard panels to `media/`:
+
+- *Figure 1*: spatial HSI field with organism particles sized by carapace width and colored by stage and sex (`plot_dashboard_spatial`).
+- *Figure 1b*: empirical distributions of seabed depth, bottom temperature, and realized HSI across grid cells (`plot_dashboard_environmental_distributions`).
+- *Figure 2*: instar stage abundance as paired lollipop stems, split 50/50 for unsexed egg and aggregate stages and by realized counts for individuated stages (`plot_dashboard_stages`).
+- *Figure 3*: normalized Gaussian kernel densities ($h = 3.0\text{ mm}$) of immature and mature size frequencies for both sexes against the legal cut ($L_{\text{legal}}$) (`plot_dashboard_size_density`).
+- *Figure 4*: empirical maturity fractions and legal retention against theoretical single-ecdysis, cumulative, and knife-edge selectivity curves (`plot_dashboard_ogive`).
+- *Figure 5*: $\log_{10}$ abundance trajectories for total, mature female, mature male, and legal fishable male components (`plot_dashboard_abundance`).
+- *Figure 6*: fishable biomass and annual catch alongside fitted Schaefer, Deriso-Schnute, and Leslie trajectories (`plot_dashboard_macro`).
+- *Figure 7*: realized spawner-recruit pairs with Ricker and Beverton-Holt recruitment curves (`plot_dashboard_stock_recruitment`).
+
+### 9.5 Macro-ecological synthesis
+
+Annual series are fitted with three aggregate models. The discrete Schaefer surplus-production model reads
+
+$$B_{t+1} = B_t + r B_t \left(1 - \frac{B_t}{K}\right) - C_t,$$
+
+where $B_t$ is fishable biomass, $r$ the intrinsic growth rate, $K$ the carrying capacity (MSY $= rK/4$ at $B = K/2$), and $C_t$ the catch. The Deriso-Schnute delay-difference model,
+
+$$B_{t+1} = (1 + \rho) s B_t - \rho s^2 B_{t-1} + R(S_{t-k}) - C_t,$$
+
+adds somatic growth through the Brody coefficient $\rho$ and recruitment lagged by $k$ years after spawning stock $S_{t-k}$. The generalized Leslie (Lefkovitch) projection is $\mathbf{n}_{t+1} = \mathbf{A}\mathbf{n}_t - \mathbf{C}_t$, with $\mathbf{A}$ built from fecundity, stage retention, and growth transitions; the dominant eigenvalue gives the asymptotic rate, and the damping ratio $\rho = \lambda_1 / \lvert\lambda_2\rvert \ge 1$ measures how quickly transients decay. `fit_population_dynamics`, `fit_generalized_leslie_model`, and `compare_macro_models` perform the fits and the three-way comparison, and the corresponding figures are exported when at least three annual periods are available. Derivations and parameter definitions are given in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md).
+
+### 9.6 Calibration criteria
+
+`evaluate_population_criteria` scores the run against five biological criteria: population persistence above a floor, bounded abundance below carrying capacity, stable size structure, maturity-ogive fidelity (RMSE $\le 0.35$), and growth-schedule fidelity (RMSE $\le 15.0$ mm). A composite loss score summarizes the result, and the script prints the criterion table to the terminal.

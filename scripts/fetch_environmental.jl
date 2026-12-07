@@ -2,7 +2,7 @@
 # scripts/fetch_environmental.jl
 #
 # One-time, re-runnable acquisition of the regional environmental datasets used
-# by every TethysBio frontend (HTML dashboard, Pluto notebook):
+# by the TethysBio simulation and dashboard frontends:
 #
 #   1. ETOPO 2022 15-arc-second (~450 m) bathymetry for the full Scotian Shelf
 #      domain (lon -66.5 .. -57.5, lat 42.0 .. 48.5), stored as

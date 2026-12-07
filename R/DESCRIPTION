@@ -1,0 +1,22 @@
+Package: agentcrabr
+Title: Agent-Based Model for Crab Population Dynamics
+Version: 0.1.0
+Authors@R: person("Nathalie", role = c("aut", "cre"))
+Description: An agent-based model (ABM) for crab population dynamics using the ABM
+    package, with an interactive Shiny dashboard for visualization and exploration.
+License: GPL (>= 2)
+Encoding: UTF-8
+Depends: R (>= 4.0)
+Imports:
+    ABM,
+    shiny,
+    ggplot2,
+    dplyr,
+    tidyr,
+    plotly,
+    DT,
+    maps,
+    mapdata
+Suggests:
+    testthat
+RoxygenNote: 7.0.0

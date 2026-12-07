@@ -9,7 +9,7 @@ https://mum0n.github.io/agentsnowcrab/
 
 The `TethysBio` framework implements a species-parameterized individual- and cohort-based simulation engine in Julia utilizing [`Agents.jl`](https://juliadynamics.github.io/Agents.jl/stable/). Biological processes, including growth allometry, maturation schedules, ecdysial phenology, and reproductive cycles, are decoupled from the generic simulation engine through the `SpeciesBehavior` dynamic dispatch interface. The reference implementation is calibrated for snow crab (*Chionoecetes opilio*) via `configs/snowcrab.toml`.
 
-Complete mathematical formulations, ODD model specification, parameter inventory, verification audit, and literature citations are consolidated in [`docs/snowcrab_ibm_research_paper.md`](docs/snowcrab_ibm_research_paper.md) (with bibliography in [`docs/references.bib`](docs/references.bib)).
+Complete mathematical formulations, ODD model specification, parameter inventory, verification audit, and literature citations are consolidated in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md) (with bibliography in [`references.bib`](references.bib)).
 
 ## Quick Start
 
@@ -38,12 +38,16 @@ The framework consists of two complementary tiers:
 ```text
 TethysBio/
 ├── Project.toml
+├── TethysBio.md                        # architecture and API reference
+├── snowcrab_ibm_research_paper.md       # consolidated mathematical specification and research paper
+├── references.bib                      # BibTeX bibliography
+├── Makefile                            # pandoc build targets for PDF, HTML, DOCX and EPUB
+├── media/                              # hand-drawn and generated figures (PNG)
+├── data/                               # environmental stores and companion datasets
+├── R/                                  # R port of the model and Shiny dashboard (agentcrabr)
 ├── configs/
 │   ├── default.toml                    # baseline parameter struct defaults
 │   └── snowcrab.toml                   # snow crab empirical calibration and operating scale
-├── docs/
-│   ├── snowcrab_ibm_research_paper.md  # consolidated mathematical specification and research paper
-│   └── references.bib                  # BibTeX bibliography
 ├── src/
 │   ├── TethysBio.jl                    # module definition and public API exports
 │   ├── types.jl                        # Organism, AggregateGroup, IBMParameters, StageDefinition
@@ -57,15 +61,12 @@ TethysBio/
 │   ├── hsi.jl                          # habitat suitability index cubes and bioenergetic scope
 │   ├── analysis.jl & analysis_*.jl     # empirical covariance, Parquet I/O, surplus, Leslie, criteria
 │   ├── visualization.jl & *_panels.jl  # CairoMakie diagnostic figures and mp4 animations
-│   ├── gui.jl                          # real-time 4-tab desktop steering GUI (GLMakie)
 │   ├── web_dashboard.jl                # browser-based 4-tab interactive dashboard (Bonito)
 │   └── dashboard_*.jl                  # shared AOI/cohort/TOML helpers, widgets, and plot renderers
-├── notebooks/
-│   ├── README.md                       # Pluto launch and headless-run instructions
-│   └── TethysBioNotes.jl               # Pluto research notebook
 ├── scripts/
 │   ├── organism_ibm.jl                 # simulation execution CLI
 │   ├── organism_orchestrator.jl        # parameter variation and calibration orchestrator
+│   ├── research_workflow.jl           # non-interactive workflow: run, plot, fit, evaluate
 │   ├── fetch_environmental.jl          # ETOPO/WOA23 and coastline ingestion CLI
 │   ├── fit_macro_models.jl             # post-hoc macro-ecological model fitting and retrospective CLI
 │   └── check_js_parity.jl              # automated parameter parity check against agentsnowcrab
@@ -83,7 +84,7 @@ TethysBio/
 
 ## Environmental Data Assimilation
 
-`TethysBio` is independent of external database or lakehouse stores. Environmental inputs, downloaded caches, simulation results, plots, and notebook caches are stored locally under `data/`, `outputs/`, and `scratch/`; paths escaping the project directory are rejected.
+`TethysBio` is independent of external database or lakehouse stores. Environmental inputs, downloaded caches, simulation results, plots, and scratch caches are stored locally under `data/`, `outputs/`, and `scratch/`; paths escaping the project directory are rejected.
 
 Bathymetry and hydrography are read from `data/environmental/` and `data/inputs/`. Missing ETOPO 2022 bathymetry and WOA23 climatology can be downloaded directly into the local store. `environmental_input_status` reports local availability, `assimilate_environmental_inputs` fetches missing datasets, and `read_assimilated_environment` returns the fields used by the simulation. The default configuration (`configs/default.toml`) uses synthetic environmental fields without downloading data, whereas `configs/snowcrab.toml` enables local assimilated fields (`use_geodata = true`).
 

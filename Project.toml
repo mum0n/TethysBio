@@ -13,6 +13,7 @@ Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Downloads = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 Interpolations = "a98d9a8b-a2ab-59e6-89dd-64a1c18fca59"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 NCDatasets = "85f8d34a-cbdd-5861-8df4-14fed0d494ab"
 Optim = "429524aa-4258-5aef-a3af-852621145aeb"
@@ -30,7 +31,7 @@ ZMQ = "c2297ded-f4af-51ae-bb23-16f91089e4e1"
 Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 
 [sources]
-Tethys = {path = "C:\\home\\jae\\projects\\Tethys"}
+Tethys = {path = "..\\Tethys"}
 
 [compat]
 Base64 = "1.11.0"
@@ -38,6 +39,7 @@ Bonito = "5.3.0"
 CairoMakie = "0.15"
 Downloads = "1.7.0"
 Interpolations = "0.15, 0.16"
+JSON = "1"
 NCDatasets = "0.14.15"
 Optim = "1.10, 1.11, 1.12, 1.13, 2"
 Parquet2 = "0.2"

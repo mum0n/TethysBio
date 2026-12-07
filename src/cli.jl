@@ -228,8 +228,6 @@ function parse_cli_args(args::AbstractVector)
         elseif k_str in ("gui", "gui_simple", "gui-simple")
             config[:gui] = coerce_config_value(Bool, v_str)
             config[:gui_simple] = config[:gui]
-        elseif k_str == "notebook"
-            config[:notebook] = coerce_config_value(Bool, v_str)
         elseif k_str == "html"
             config[:html] = coerce_config_value(Bool, v_str)
         elseif k_str == "config"
@@ -311,7 +309,6 @@ alternative spellings: an unrecognized name is reported and ignored.
 Flags:
   --config=<Path>            Configuration file (TOML format)
   --gui=<Bool>               Deprecated alias for --html=true (GLMakie GUI removed)
-  --notebook=<Bool>          Launch the reactive Pluto.jl notebook server
   --html=<Bool>              Launch the standalone interactive HTML browser dashboard
   --help                     Show this help message
 
@@ -501,25 +498,6 @@ function run_ibm_cli(args::AbstractVector = ARGS)::Int
 
     if config[:help]
         display_cli_help()
-        return 0
-    end
-
-    if get(config, :notebook, false)
-        println("="^80)
-        println(" Launching TethysBio Reactive Pluto.jl Notebook Server...")
-        println("="^80)
-        nb_path = normpath(joinpath(_PROJECT_ROOT, "notebooks", "TethysBioNotes.jl"))
-        println(" Notebook file: ", nb_path)
-        try
-            if isdefined(Main, :Pluto)
-                Main.Pluto.run(notebook = nb_path)
-            else
-                @eval import Pluto
-                Pluto.run(notebook = nb_path)
-            end
-        catch err
-            @warn "Pluto server execution terminated" exception = err
-        end
         return 0
     end
 

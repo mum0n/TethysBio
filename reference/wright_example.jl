@@ -41,7 +41,7 @@ if  (0  < 0 )
 
   # julia_library("Optim")
 
-  julia_source("/home/jae/models/abm/wright_example.jl")
+  julia_source(joinpath(@__DIR__, "wright_example.jl"))
  
   o = julia_eval( "
       data, _ = run!(model, dummystep, modelstep_neutral!, 20; adata = [(:trait, mean)])

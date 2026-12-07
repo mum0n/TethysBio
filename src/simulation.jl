@@ -212,7 +212,7 @@ it is recorded on the config dict as `config_file`, never as `config`. A switch
 like that must not be reported as an unrecognized parameter when the generic
 branch encounters it, and it must not be accepted as a TOML key either.
 """
-cli_switch_keys() = Set{Symbol}([:config, :notebook, :html])
+cli_switch_keys() = Set{Symbol}([:config, :html])
 
 """
     known_config_keys() → Set{Symbol}

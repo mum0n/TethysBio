@@ -7,7 +7,7 @@ fishery seasons (CFA 4X, S-ENS, N-ENS), bottom trawl survey, and assessment
 cycle.
 
 Run from the workspace root:
-    julia --project=TethysDrift TethysDrift/scripts/plot_seasonal_cycles.jl
+    julia --project=. scripts/plot_seasonal_cycles.jl
 """
 
 using CairoMakie
@@ -137,7 +137,7 @@ end
 # ---------------------------------------------------------------------------
 
 function render_seasonal_cycles(
-    out_png::AbstractString = "TethysDrift/docs/snowcrab_seasonal_cycles.png"
+    out_png::AbstractString = "media/snowcrab_seasonal_cycles.png"
 )
     # Cohesive, colorblind-safe scientific palette
     col_ink        = RGBf(0.15, 0.19, 0.24)

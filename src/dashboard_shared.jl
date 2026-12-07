@@ -2,8 +2,7 @@
     src/dashboard_shared.jl
 
 Shared domain models, analytical routines, and package-local persistence bridges
-unifying interactive visualization across Pluto notebooks, native GLMakie windows,
-and WGLMakie/Bonito browser dashboards.
+unifying interactive visualization across WGLMakie/Bonito browser dashboards.
 
 Provides:
 - Axis-Aligned Bounding Box (AABB) spatial exclusion geometry and spatial masks.

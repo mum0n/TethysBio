@@ -4,22 +4,22 @@
 Generate three minimalist, publication-quality UTM Zone 20N (WGS84, central
 meridian 63°W) maps for the Canadian Maritimes and Scotian Shelf:
 
-  1. `TethysDrift/docs/maritimes_circulation_landmarks.png`:
+  1. `media/maritimes_circulation_landmarks.png`:
      Topographically steered regional ocean currents and shelf bank/basin gyres
      with key reference landmarks, bathymetry, and an orthographic globe inset.
-  2. `TethysDrift/docs/maritimes_landmarks_areas.png`:
+  2. `media/maritimes_landmarks_areas.png`:
      Full Scotian Shelf and Maritimes landmarks with snow crab management area
      dividing lines (NENS, SENS including CFA 23/24 division, and CFA 4X).
-  3. `TethysDrift/docs/maritimes_consolidated_circulation_areas.png`:
+  3. `media/maritimes_consolidated_circulation_areas.png`:
      Consolidated regional map combining unnamed ocean currents and shelf gyres,
      full bathymetric landmarks, and snow crab management area boundaries.
 
 Run from the workspace root:
-    julia --project=TethysDrift TethysDrift/scripts/plot_maritimes_maps.jl
+    julia --project=. scripts/plot_maritimes_maps.jl
 """
 
 using CairoMakie
-using JSON3
+using JSON
 using NCDatasets
 using Tethys
 
@@ -501,7 +501,7 @@ function draw_orthographic_globe_inset!(
     n_lims::Tuple{Float64, Float64};
     lon_c::Float64 = -63.0,
     lat_c::Float64 = 43.0,
-    geojson_path::AbstractString = "TethysDrift/scripts/cache/ne_110m_land.geojson",
+    geojson_path::AbstractString = "data/cache/ne_110m_land.geojson",
     col_globe_ocean = RGBf(0.84, 0.91, 0.96),
     col_globe_land  = RGBf(0.95, 0.935, 0.90),
     col_globe_coast = RGBf(0.42, 0.48, 0.54),
@@ -547,15 +547,15 @@ function draw_orthographic_globe_inset!(
 
     # Global continents from Natural Earth 110m GeoJSON
     if isfile(geojson_path)
-        fc = JSON3.read(read(geojson_path, String))
-        for feat in fc[:features]
-            geom = feat[:geometry]
-            gtype = String(geom[:type])
+        fc = JSON.parse(read(geojson_path, String))
+        for feat in fc["features"]
+            geom = feat["geometry"]
+            gtype = String(geom["type"])
             rings = Vector{Any}()
             if gtype == "Polygon"
-                push!(rings, geom[:coordinates][1])
+                push!(rings, geom["coordinates"][1])
             elseif gtype == "MultiPolygon"
-                for poly_coords in geom[:coordinates]
+                for poly_coords in geom["coordinates"]
                     push!(rings, poly_coords[1])
                 end
             end
@@ -718,7 +718,7 @@ function load_maritimes_data(
     e_lims::Tuple{Float64, Float64} = (105.0, 960.0),
     n_lims::Tuple{Float64, Float64} = (4585.0, 5265.0)
 )
-    etopo_path = "TethysDrift/scripts/cache/maritimes_etopo_1min.nc"
+    etopo_path = "data/cache/maritimes_etopo_1min.nc"
     isfile(etopo_path) || error("Missing 1-arcmin Maritimes ETOPO cache at $(etopo_path)")
     ds = NCDataset(etopo_path)
     b_lon = Float64.(Array(ds["longitude"]))
@@ -1177,9 +1177,9 @@ Draw the two primary regional boundaries on every Maritimes map:
 """
 function draw_jurisdictional_borders!(
     ax;
-    admin_geojson::AbstractString = "TethysDrift/scripts/cache/ne_50m_admin_0_boundaries.geojson"
+    admin_geojson::AbstractString = "data/cache/ne_50m_admin_0_boundaries.geojson"
 )
-    # 1. Maritimes / Gulf Region marine boundary (cfanorth.dat / NAFO 4T–4Vn)
+    # 1. Maritimes / Gulf Region marine boundary (data/cfanorth.dat / NAFO 4T–4Vn)
     gulf_line = [
         (-60.415849, 47.037901),
         (-60.349730, 47.166390),
@@ -1195,12 +1195,12 @@ function draw_jurisdictional_borders!(
 
     # 2a. US–Canada land border (Maine–New Brunswick) from Natural Earth 50m
     if isfile(admin_geojson)
-        fc = JSON3.read(read(admin_geojson, String))
-        for feat in fc[:features]
-            geom = feat[:geometry]
-            gtype = String(geom[:type])
-            segs = gtype == "LineString" ? [geom[:coordinates]] :
-                   gtype == "MultiLineString" ? geom[:coordinates] : Any[]
+        fc = JSON.parse(read(admin_geojson, String))
+        for feat in fc["features"]
+            geom = feat["geometry"]
+            gtype = String(geom["type"])
+            segs = gtype == "LineString" ? [geom["coordinates"]] :
+                   gtype == "MultiLineString" ? geom["coordinates"] : Any[]
             for seg in segs
                 length(seg) < 2 && continue
                 lons = [Float64(pt[1]) for pt in seg]
@@ -1332,7 +1332,7 @@ end
 
 function render_maritimes_currents_figure(
     data::MaritimesMapData,
-    out_png::AbstractString = "TethysDrift/docs/maritimes_circulation_landmarks.png"
+    out_png::AbstractString = "media/maritimes_circulation_landmarks.png"
 )
     fig, ax = create_maritimes_basemap(
         data;
@@ -1393,7 +1393,7 @@ end
 
 function render_maritimes_areas_figure(
     data::MaritimesMapData,
-    out_png::AbstractString = "TethysDrift/docs/maritimes_landmarks_areas.png"
+    out_png::AbstractString = "media/maritimes_landmarks_areas.png"
 )
     fig, ax = create_maritimes_basemap(
         data;
@@ -1443,7 +1443,7 @@ end
 
 function render_maritimes_consolidated_figure(
     data::MaritimesMapData,
-    out_png::AbstractString = "TethysDrift/docs/maritimes_consolidated_circulation_areas.png"
+    out_png::AbstractString = "media/maritimes_consolidated_circulation_areas.png"
 )
     fig, ax = create_maritimes_basemap(
         data;
