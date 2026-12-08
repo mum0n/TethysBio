@@ -999,19 +999,21 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
                 )
                 if !isempty(nearby_males)
                     mated_this_step = true
-                    if use_sperm
-                        size_exponent = phen.mating_size_weight_exponent
-                        male_weights = [m.size^size_exponent for m in nearby_males]
-                        selected_male = sample_weighted(
-                            nearby_males, male_weights, abmrng(model)
-                        )
-                        org.sperm_clutches = (
-                            selected_male.size >= model.params.fishery.legal_size_male
-                        ) ? phen.sperm_stores_legal : phen.sperm_stores_sublegal
+                    size_exponent = phen.mating_size_weight_exponent
+                    male_weights = [m.size^size_exponent for m in nearby_males]
+                    selected_male = sample_weighted(
+                        nearby_males, male_weights, abmrng(model)
+                    )
+                    if use_energy
                         selected_male.energy_reserve = max(
                             0.0,
                             selected_male.energy_reserve - phen.mating_energy_cost
                         )
+                    end
+                    if use_sperm
+                        org.sperm_clutches = (
+                            selected_male.size >= model.params.fishery.legal_size_male
+                        ) ? phen.sperm_stores_legal : phen.sperm_stores_sublegal
                     end
                 end
             end

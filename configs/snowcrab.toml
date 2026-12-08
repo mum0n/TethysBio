@@ -1,7 +1,7 @@
 # =============================================================================
 # Snow crab configuration — complete and self-contained
 # =============================================================================
-# Every parameter the model declares is written out here: 260 inputs, no more and
+# Every parameter the model declares is written out here: 262 inputs, no more and
 # no fewer. `test/runtests.jl` asserts this file agrees with the parameter structs
 # in both directions, so a key here that no longer exists fails the suite rather
 # than being silently ignored.
@@ -511,9 +511,15 @@ legal_size_male           = 95.0
 # result the model produces. Set it to the rate your scenario implies.
 fishing_probability_daily = 0.0    # Daily probability a legal male is caught
 fishing_harvest_rate_annual = 0.0  # Target finite annual harvest rate (0-0.99); overrides daily probability when > 0
-fishing_season_start      = 90.0   # First day of the fishing season
-no_take_proportion        = 0.0    # Fraction of grid columns (leftmost) in the no-take zone
-fishing_season_end        = 150.0  # Last day of the fishing season
+fishing_season_start        = 90.0   # First day of the fishing season
+no_take_proportion          = 0.0    # Fraction of grid columns (leftmost) in the no-take zone
+fishing_season_end          = 150.0  # Last day of the fishing season
+# Optional harvest selectivity gates beyond legal carapace width:
+# min_harvest_shell_condition = 2 excludes newly molted soft-shell (CC1) males;
+# require_mature_harvest = true restricts retention to morphometrically mature
+# males (fisher high-grading for meat yield).
+min_harvest_shell_condition = 1      # Minimum carapace condition (1-5) eligible for harvest
+require_mature_harvest      = false  # Require morphometric maturity in addition to legal size
 
 # -----------------------------------------------------------------------------
 # [output] — sampling, serialization and figures

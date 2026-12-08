@@ -307,13 +307,16 @@ fit_schaefer_r <- function(observed, catch = NULL) {
     }
     p
   }
+  eps_floor <- 1e-6
+  log_obs <- log(pmax(obs_s, eps_floor))
   opt <- optim(
     par = c(0.0, log(2.0), log(max(0.1, obs_s[1]))),
     fn = function(th) {
       r_v <- 0.01 + 2.5 / (1.0 + exp(-th[1]))
       k_v <- exp(th[2])
       n0_v <- exp(th[3])
-      sum((obs_s - sim_fn(n0_v, r_v, k_v))^2)
+      pred_s <- sim_fn(n0_v, r_v, k_v)
+      sum((log_obs - log(pmax(pred_s, eps_floor)))^2)
     }
   )
   r_hat <- 0.01 + 2.5 / (1.0 + exp(-opt$par[1]))
@@ -419,8 +422,8 @@ seasonal_bottom_temperature_cycle <- function(days = seq(0, 365, by = 2),
 #' Instantiates an agent-based simulation adhering to TethysBio contracts:
 #' Hiatt molt increments, size-gated maturity ogives, multi-hazard mortality
 #' with quadratic crowding feedback on measured instars 8+, and commercial
-#' fishing season restriction to mature legal males (CW >= 95 mm) outside
-#' active exclusion areas.
+#' fishing season restriction to size-based legal males (CW >= 95 mm) with
+#' optional maturity and shell-condition gates outside active exclusion areas.
 #'
 #' @param n_crabs Initial number of agents (default 50).
 #' @param params List of parameter overrides.
@@ -475,6 +478,8 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
     fishing_harvest_rate_annual = NULL,
     fishing_season_start = 90,
     fishing_season_end = 150,
+    min_harvest_shell_condition = 1L,
+    require_mature_harvest = FALSE,
     # Spatial MPA refuge and size-structure adjustments
     cw_shift = 0.0,
     mpa = list(xmin = 0.25, xmax = 0.55, ymin = 0.25, ymax = 0.55, active = TRUE)
@@ -516,6 +521,7 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
       x = runif(1),
       y = runif(1),
       age = 0,
+      last_molt_time = -365.0,
       egg_count = 0,
       legal = "0",
       measured = is_measured
@@ -620,16 +626,22 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
       pre_reserve <- as.numeric(st$energy)
       if (isTRUE(p$use_energetics) && delta_mass_g > 0.0 && pre_reserve < delta_mass_g) {
         avail_mass_g <- prev_mass_g + max(0.0, pre_reserve)
-        beta_approx <- if (st$sex == "F") 2.95 else 3.12
-        scaled_cw <- target_cw * ((avail_mass_g / max(1e-9, target_mass_g))^(1.0 / beta_approx))
-        min_exp <- if (is_maturing) 0.06 else 0.12
-        target_cw <- max(prev_cw * (1.0 + min_exp), min(target_cw, scaled_cw))
-        target_mass_g <- calculate_crab_mass_kg(target_cw, st$sex, is_maturing) * 1000.0
+        beta_exact <- if (st$sex == "F") {
+          if (is_maturing) 2.92 else 2.98
+        } else {
+          if (is_maturing) 3.098 else 3.16
+        }
+        scaled_cw <- prev_cw * ((avail_mass_g / max(1e-9, prev_mass_g))^(1.0 / beta_exact))
+        target_cw <- max(prev_cw, min(target_cw, scaled_cw))
+        target_mass_g <- min(
+          avail_mass_g,
+          calculate_crab_mass_kg(target_cw, st$sex, is_maturing) * 1000.0
+        )
         delta_mass_g <- max(0.0, target_mass_g - prev_mass_g)
       }
       new_size <- target_cw
       new_energy <- if (isTRUE(p$use_energetics)) {
-        overhead_cap <- pre_reserve * as.numeric(p$molt_energy_retention %||% 0.1)
+        overhead_cap <- max(0.0, pre_reserve) * as.numeric(p$molt_energy_retention %||% 0.1)
         max(0.0, min(overhead_cap, pre_reserve - delta_mass_g))
       } else pre_reserve
       new_mature <- if (is_maturing) "1" else "0"
@@ -640,7 +652,8 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
         energy = new_energy,
         mature = new_mature,
         legal = new_legal,
-        measured = new_measured
+        measured = new_measured,
+        last_molt_time = as.numeric(time)
       ))
     }
   )
@@ -685,7 +698,13 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
         }
       }
       sel <- compute_selectivity(st$size, s50 = p$legal_size_male, sigma = 5.0)
-      ok <- st$sex == "M" && st$size >= p$legal_size_male && st$size >= 68.0 && runif(1) < sel
+      min_cc <- as.integer(p$min_harvest_shell_condition %||% 1L)
+      req_mat <- isTRUE(p$require_mature_harvest)
+      days_since_molt <- max(0.0, as.numeric(time) - as.numeric(st$last_molt_time %||% -365.0))
+      cc_ok <- (min_cc <= 1L) || (shell_condition_r(days_since_molt) >= min_cc)
+      mat_ok <- (!req_mat) || identical(st$mature, "1")
+      ok <- st$sex == "M" && st$size >= p$legal_size_male && st$size >= 68.0 &&
+        mat_ok && cc_ok && runif(1) < sel
       if (ok) decrement_local_crowding_r(st$x, st$y, identical(st$measured, "1"))
       ok
     }
@@ -993,6 +1012,17 @@ calculate_energy_change_r <- function(mass_g, temp, food_avail = 5.0,
   assim - basal
 }
 
+#' Map elapsed days since last molt to carapace condition category (1-5)
+#' @export
+shell_condition_r <- function(days_since_molt,
+                              checkpoints = c(30.0, 365.0, 730.0, 1277.5)) {
+  d <- max(0.0, as.numeric(days_since_molt))
+  for (i in seq_along(checkpoints)) {
+    if (d < checkpoints[i]) return(as.integer(i))
+  }
+  as.integer(length(checkpoints) + 1L)
+}
+
 #' Competing-risks mortality components matching TethysBio::mortality_components
 #' @export
 mortality_components_r <- function(size_mm, temp = 4.0, density = 0.0, k_cap = 6000.0,
@@ -1000,7 +1030,8 @@ mortality_components_r <- function(size_mm, temp = 4.0, density = 0.0, k_cap = 6
                                    energy = 10.0, is_mature = FALSE, sex = "M",
                                    dt = 1.0, use_thermal = TRUE,
                                    use_senescence = TRUE, use_cannibalism = FALSE,
-                                   local_crowding_ratio = 0.0) {
+                                   local_crowding_ratio = 0.0,
+                                   hazard_cap = 1.0) {
   dpy <- 365.0
   global_fb <- 1.0 + (max(0.0, density) / max(1.0, k_cap)) ^ 2.0
   local_fb <- if (local_crowding_ratio > 1.0) 1.0 + (local_crowding_ratio ^ 2.0) else 1.0
@@ -1016,11 +1047,33 @@ mortality_components_r <- function(size_mm, temp = 4.0, density = 0.0, k_cap = 6
     (0.05 / dpy) * exp(0.8 * ((shell_age_days / dpy) - 3.0)) * dt
   } else 0.0
   h_cannib <- if (use_cannibalism && size_mm < 35.0) (0.05 / dpy) * min(2.0, max(1.0, density / 1000.0)) * dt else 0.0
+  h_total <- max(0.0, h_base + h_pred + h_soft + h_starve + h_thermal + h_senesc + h_cannib)
+  raw_total <- if (h_total > 0.0) (1.0 - exp(-h_total)) else 0.0
+  cap <- min(1.0, max(0.0, as.numeric(hazard_cap)))
+  total_prob <- min(cap, raw_total)
+  scale_h <- if (h_total > 0.0) (total_prob / h_total) else 0.0
   list(
-    base = h_base, predation = h_pred, soft_shell = h_soft,
-    starvation = h_starve, thermal = h_thermal,
-    senescence = h_senesc, cannibalism = h_cannib
+    base = h_base * scale_h,
+    predation = h_pred * scale_h,
+    soft_shell = h_soft * scale_h,
+    starvation = h_starve * scale_h,
+    thermal = h_thermal * scale_h,
+    senescence = h_senesc * scale_h,
+    cannibalism = h_cannib * scale_h,
+    raw_total = raw_total,
+    total = total_prob
   )
+}
+
+#' Sample a single mortality cause categorically from mortality_components_r
+#' @export
+sample_mortality_cause_r <- function(components) {
+  causes <- c("base", "predation", "soft_shell", "starvation",
+              "thermal", "senescence", "cannibalism")
+  wts <- vapply(causes, function(k) as.numeric(components[[k]] %||% 0.0), numeric(1))
+  tot <- sum(wts)
+  if (tot <= 0.0) return("none")
+  sample(causes, size = 1L, prob = wts / tot)
 }
 
 #' Advance pelagic/early-juvenile AggregateGroup cohorts
@@ -1119,7 +1172,7 @@ compare_macro_models_r <- function(observed, catches = NULL, stage_matrix = NULL
   sch <- fit_schaefer_r(obs, cat)
   dd <- fit_delay_difference_r(obs, cat)
   les <- if (!is.null(stage_matrix)) fit_generalized_leslie_model_r(stage_matrix) else NULL
-  best <- if ((sch$r2 %||% 0) >= (dd$r2 %||% 0)) "schaefer" else "delay_difference"
+  best <- if ((sch$R2 %||% sch$r2 %||% 0) >= (dd$R2 %||% dd$r2 %||% 0)) "schaefer" else "delay_difference"
   list(schaefer = sch, delay_difference = dd, leslie = les, best_model = best)
 }
 
@@ -1225,7 +1278,9 @@ export_scenario_toml_r <- function(params, path = NULL) {
     sprintf("fishing_probability = %.4f", as.numeric(params$fishing_probability %||% 0.0)),
     sprintf("legal_size_male = %.2f", as.numeric(params$legal_size_male %||% 95.0)),
     sprintf("fishing_season_start = %.1f", as.numeric(params$fishing_season_start %||% 90.0)),
-    sprintf("fishing_season_end = %.1f", as.numeric(params$fishing_season_end %||% 150.0))
+    sprintf("fishing_season_end = %.1f", as.numeric(params$fishing_season_end %||% 150.0)),
+    sprintf("min_harvest_shell_condition = %d", as.integer(params$min_harvest_shell_condition %||% 1L)),
+    sprintf("require_mature_harvest = %s", tolower(as.character(isTRUE(params$require_mature_harvest))))
   )
   txt <- paste(lines, collapse = "\n")
   if (!is.null(path)) writeLines(txt, con = path)

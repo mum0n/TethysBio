@@ -1157,4 +1157,106 @@ include("test_fixtures.jl")
         @test big_imm.is_mature == true
         @test big_imm.is_mating_ready == true
     end
+
+    @testset "Audit regressions: molt mass budget, mating cost, mortality sampling, fishery gates, recruit placement" begin
+        # 1. Molt mass conservation under reserve limitation (single stochastic draw,
+        #    exact allometric exponent, no unfunded mass gain)
+        p_cons = IBMParameters(toggles = ProcessToggles(use_energetics = true, use_molting = true))
+        m_cons = initialize_model(n_agents = 0, grid = (6, 6), seed = 101, params = p_cons)
+        pre_mass = calculate_mass(default_species_behavior(), 60.0, 0; mat = 0, stochastic = false)
+        pre_res = 5.0
+        org_lim = add_agent!((3, 3), m_cons, 12, male, 1800.0, 60.0, pre_mass, pre_res,
+                             0.0, 2000.0, false, 0, 0.0, 0, false)
+        perform_molt!(org_lim, 400.0, 3.0; params = p_cons, rng = MersenneTwister(101))
+        realized_gain = max(0.0, org_lim.mass - pre_mass)
+        @test realized_gain <= pre_res + 1e-6
+        @test org_lim.energy_reserve <= max(0.0, pre_res - realized_gain) + 1e-6
+        @test org_lim.size >= 60.0
+
+        # 2. Male mating energy cost applies even when use_spermatheca = false
+        p_nosperm = IBMParameters(
+            toggles = ProcessToggles(use_spermatheca = false, use_reproduction = true,
+                                     use_energetics = true),
+            phenology = PhenologyParams(mating_season_start = 0.0, mating_season_end = 365.0,
+                                        mating_energy_cost = 8.0)
+        )
+        m_ns = initialize_model(n_agents = 0, grid = (6, 6), seed = 102, params = p_nosperm)
+        fem_ns = add_agent!((3, 3), m_ns, 14, female, 2500.0, 65.0, 100.0, 20.0,
+                            -400.0, 0.0, true, 0, 0.0, 0, true)
+        mal_ns = add_agent!((3, 3), m_ns, 15, male, 3000.0, 110.0, 500.0, 20.0,
+                            -400.0, 0.0, true, 0, 0.0, 0, true)
+        perform_reproduction!(fem_ns.behavior, fem_ns, m_ns)
+        @test fem_ns.egg_count > 0
+        @test mal_ns.energy_reserve ≈ 12.0 atol = 1e-9
+
+        # 3. Post-hatch re-extrusion schedules next hatch >= 250 days later (annual/biennial)
+        @test fem_ns.hatch_day - m_ns.current_time >= 250.0
+
+        # 4. Proportional competing-risks cause sampling and capped renormalization
+        comp = (baseline = 0.06, predation = 0.0, soft_shell = 0.0, starvation = 0.04,
+                thermal = 0.0, senescence = 0.0, cannibalism = 0.0,
+                raw_total = 0.10, total = 0.10)
+        rng_m = MersenneTwister(103)
+        n_starv = count(_ -> sample_mortality_cause(comp, rng_m) === :starvation, 1:5000)
+        @test 0.36 < (n_starv / 5000) < 0.44
+        p_cap = IBMParameters(mortality = MortalityParams(hazard_cap = 0.05,
+                                                          rate_thermal = 500.0))
+        org_hot = add_agent!((3, 3), m_cons, 14, male, 2000.0, 100.0, 400.0, 20.0,
+                             0.0, 0.0, false, 0, 0.0, 0, true)
+        c_cap = mortality_components(org_hot, 15.0, 0.0, 100.0;
+                                     params = p_cap, on_clamp = (_, _, _) -> nothing)
+        @test c_cap.total ≈ 0.05 atol = 1e-12
+        @test (c_cap.baseline + c_cap.predation + c_cap.soft_shell + c_cap.starvation +
+               c_cap.thermal + c_cap.senescence + c_cap.cannibalism) ≈ 0.05 atol = 1e-12
+
+        # 5. Optional fishery gates: require_mature_harvest & min_harvest_shell_condition
+        base_m_zero = MortalityParams(baseline_rate_by_stage = fill(0.0, 24),
+                                      rate_predation = 0.0, rate_soft_shell = 0.0,
+                                      rate_starvation = 0.0, rate_thermal = 0.0,
+                                      rate_senescence = 0.0, rate_cannibalism = 0.0)
+        base_t_off = ProcessToggles(use_molting = false, use_reproduction = false,
+                                    use_movement = false, use_energetics = false)
+        p_mat_gate = IBMParameters(
+            toggles = base_t_off, mortality = base_m_zero,
+            fishery = FisheryParams(legal_size_male = 95.0, fishing_probability_daily = 1.0,
+                                    fishing_season_start = 1.0, fishing_season_end = 365.0,
+                                    require_mature_harvest = true, min_harvest_shell_condition = 2)
+        )
+        m_gate = initialize_model(n_agents = 0, grid = (6, 6), seed = 104, params = p_mat_gate)
+        # Immature legal male (blocked by require_mature_harvest = true)
+        add_agent!((3, 3), m_gate, 14, male, 3000.0, 115.0, 500.0, 20.0,
+                   -400.0, 0.0, false, 0, 0.0, 0, false)
+        # Mature soft-shell legal male (CC1, blocked by min_harvest_shell_condition = 2)
+        add_agent!((3, 3), m_gate, 14, male, 3000.0, 115.0, 500.0, 20.0,
+                   0.0, 0.0, false, 0, 0.0, 0, true)
+        step!(m_gate, 1)
+        @test m_gate.total_catch_numbers == 0
+        @test nagents(m_gate) == 2
+
+        # 6. Recruit placement skips land/shallow cells when no marine cell exists
+        p_land = IBMParameters(toggles = ProcessToggles(use_degree_days = false))
+        m_land = initialize_model(n_agents = 0, grid = (6, 6), seed = 105, params = p_land)
+        fill!(m_land.depth_field, 5.0)
+        empty!(m_land.aggregate_populations.groups)
+        push!(m_land.aggregate_populations.groups, AggregateGroup(
+            id = 1, stage = p_land.organism.juvenile_max_stage - 1, abundance = 20.0,
+            size = 45.0, mass = 30.0, age_days = 1500.0, degree_days = 5000.0,
+            last_growth_time = -500.0, pos = (3, 3)
+        ))
+        step_aggregate_groups!(m_land)
+        @test nagents(m_land) == 0
+
+        # 7. Schaefer log-scale objective accurately recovers (r, K) across wide abundance range
+        r_true, k_true = 0.45, 10000.0
+        n_s = zeros(Float64, 15)
+        c_s = fill(200.0, 15)
+        n_s[1] = 800.0
+        for t in 1:14
+            n_s[t + 1] = max(1.0, n_s[t] + r_true * n_s[t] * (1.0 - n_s[t] / k_true) - c_s[t])
+        end
+        sch_log = fit_schaefer(collect(1.0:15.0), n_s, c_s; label = "LogScaleTest")
+        @test sch_log.is_fitted
+        @test sch_log.r ≈ r_true rtol = 0.02
+        @test sch_log.K ≈ k_true rtol = 0.02
+    end
 end

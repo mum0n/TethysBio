@@ -891,22 +891,36 @@ function perform_molt!(
     size_cap = (org.sex === female) ? params.species.max_size_female :
                params.species.max_size_male
     target_size = min(next_size, size_cap)
+
+    # Draw the individual wet-mass allometric residual once so structural mass
+    # accretion debited from energy_reserve matches the realized post-molt mass.
+    sigma_w = params.species.mass_sigma
+    mass_factor = exp(rand(rng, Normal(0.0, sigma_w)) - 0.5 * sigma_w^2)
+    beta_exact = if org.sex === female
+        is_maturing ? params.species.mass_beta_female_mature :
+                      params.species.mass_beta_female_immature
+    else
+        is_maturing ? params.species.mass_beta_male_mature :
+                      params.species.mass_beta_male_immature
+    end
+
     target_mass = calculate_mass(
         org.behavior, target_size, sex_code;
         mat = is_maturing ? 1 : 0, stochastic = false
-    )
+    ) * mass_factor
     delta_mass = max(0.0, target_mass - prev_mass)
     pre_reserve = org.energy_reserve
     if params.toggles.use_energetics && delta_mass > 0.0 && pre_reserve < delta_mass
         avail_mass = prev_mass + max(0.0, pre_reserve)
-        beta_approx = (org.sex === female) ? 2.95 : 3.12
-        scaled_size = target_size * (avail_mass / max(target_mass, eps()))^(1.0 / beta_approx)
-        min_exp = is_maturing ? params.species.growth_min_expansion_mature :
-                                params.species.growth_min_expansion_immature
-        target_size = max(org.size * (1.0 + min_exp), min(target_size, scaled_size))
-        target_mass = calculate_mass(
-            org.behavior, target_size, sex_code;
-            mat = is_maturing ? 1 : 0, stochastic = false
+        scaled_size = org.size *
+            (avail_mass / max(prev_mass, eps()))^(1.0 / beta_exact)
+        target_size = max(org.size, min(target_size, scaled_size))
+        target_mass = min(
+            avail_mass,
+            calculate_mass(
+                org.behavior, target_size, sex_code;
+                mat = is_maturing ? 1 : 0, stochastic = false
+            ) * mass_factor
         )
         delta_mass = max(0.0, target_mass - prev_mass)
     end
@@ -919,9 +933,9 @@ function perform_molt!(
         org.is_mating_ready = true
     end
 
-    org.mass = calculate_mass(org; stochastic = true, rng = rng, params = params)
+    org.mass = target_mass
     if params.toggles.use_energetics
-        overhead_cap = pre_reserve * params.organism.molt_energy_retention
+        overhead_cap = max(0.0, pre_reserve) * params.organism.molt_energy_retention
         org.energy_reserve = max(0.0, min(overhead_cap, pre_reserve - delta_mass))
     end
     org.last_growth_event_time = Float64(current_time)
@@ -1094,7 +1108,17 @@ function mortality_components(
     cannibalism_prob = h_cann * inv_h
 
     total_prob = clamp(raw_total, 0.0, cap)
-    raw_total > cap && report_clamp(:total, raw_total, cap)
+    if raw_total > cap
+        report_clamp(:total, raw_total, cap)
+        scale_cap = raw_total > 0.0 ? (total_prob / raw_total) : 0.0
+        base_prob *= scale_cap
+        predation_prob *= scale_cap
+        soft_shell_prob *= scale_cap
+        starvation_prob *= scale_cap
+        thermal_prob *= scale_cap
+        senescence_prob *= scale_cap
+        cannibalism_prob *= scale_cap
+    end
 
     return (
         baseline = base_prob,
@@ -1107,6 +1131,34 @@ function mortality_components(
         raw_total = raw_total,
         total = total_prob
     )
+end
+
+"""
+    sample_mortality_cause(components, rng=Random.default_rng()) -> Symbol
+
+Sample a single mortality cause from [`mortality_components`](@ref) with
+probability proportional to each cause's competing-risks share `p_k / sum(p)`.
+Returns `:none` when every component is zero.
+"""
+function sample_mortality_cause(components, rng::AbstractRNG = Random.default_rng())
+    causes = (
+        :baseline, :predation, :soft_shell, :starvation,
+        :thermal, :senescence, :cannibalism
+    )
+    total_w = 0.0
+    for cause in causes
+        total_w += getfield(components, cause)
+    end
+    total_w <= 0.0 && return :none
+    u = rand(rng) * total_w
+    acc = 0.0
+    for cause in causes
+        acc += getfield(components, cause)
+        if u <= acc
+            return cause
+        end
+    end
+    return causes[end]
 end
 
 """
@@ -1370,9 +1422,11 @@ function step_aggregate_groups!(
                     dy = rand(abmrng(model), -radius:radius)
                     rx = min(max(cx + dx, 1), nx)
                     ry = min(max(cy + dy, 1), ny)
-                    if !(depth_field[rx, ry] >= 20.0 && hsi_field[rx, ry] > 0.0)
+                    valid_cell = depth_field[rx, ry] >= 20.0 && hsi_field[rx, ry] > 0.0
+                    if !valid_cell
                         if has_valid_marine
                             rx, ry = cx, cy
+                            valid_cell = true
                         else
                             x_lo = max(1, cx - radius)
                             x_hi = min(nx, cx + radius)
@@ -1381,11 +1435,13 @@ function step_aggregate_groups!(
                             for jy in y_lo:y_hi, ix in x_lo:x_hi
                                 if depth_field[ix, jy] >= 20.0 && hsi_field[ix, jy] > 0.0
                                     rx, ry = ix, jy
+                                    valid_cell = true
                                     break
                                 end
                             end
                         end
                     end
+                    valid_cell || continue
 
                     # Offset initial age by `-dt` because `agent_step!` runs later in the
                     # same step (`agents_first = false`) and adds `model.dt`.
@@ -1430,12 +1486,12 @@ geometrically with the run: a 500-day run reached 1135 groups for six stages, an
 the per-step cost is linear in the group count.
 
 Pelagic cohorts carry no individual identity, so two groups at the same stage and
-cell are interchangeable. Merging them is exact in expectation: the per-individual
-hazard and transition probability are both monotone in `degree_days` and in time
-in stage, so a binomial draw on the merged count at the abundance-weighted mean
-rate has the same expected number of survivors and transitions as separate draws
-on the parts. Abundances sum; size, mass, age, degree-days and last-growth time
-become abundance-weighted means.
+cell are merged within 25 °C·d developmental quanta. Because exponential survival
+and Poisson-CDF transition hazards are nonlinear in degree-days, merging is a
+second-order approximation (by Jensen's inequality) rather than strictly exact in
+expectation; the 25 °C·d bin width keeps within-bin hazard dispersion small.
+Abundances sum; size, mass, age, degree-days and last-growth time become
+abundance-weighted means.
 
 Keyed by `(stage, cell, dd_bin)` (25 °C·d developmental quantum), so cohorts in
 different cells or at distinct developmental phases within the spring hatch window

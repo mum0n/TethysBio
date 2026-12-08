@@ -23,9 +23,10 @@ temperature \$T\$, dissolved oxygen \$[\\mathrm{O}_2]\$, and pH:
 ```math
 \\mu = \\mu_{\\max}(T) \\cdot \\frac{[\\mathrm{O}_2]}{K_{O2} + [\\mathrm{O}_2]} \\cdot f(\\mathrm{pH})
 ```
-where thermal performance follows an asymmetric Gaussian-logistic curve, oxygen
-follows Michaelis-Menten saturation kinetics, and pH modulates physiological
-acid-base balance.
+where thermal performance follows a symmetric Gaussian curve centered at `t_opt`
+with a cold floor below `-1.5 °C` and hard cutoff at `t_max`, oxygen follows
+Michaelis-Menten saturation kinetics, and pH modulates physiological acid-base
+balance.
 """
 function evaluate_bioenergetic_scope(
     temp::Real,
@@ -119,10 +120,11 @@ function build_cube_hsi_evaluator(cube_path::AbstractString)
             oo = sample(o2, lon, lat, z, month)
             (isfinite(tt) && isfinite(oo)) || return 0.0
 
-            s_t = tt < 0.0 ? 0.0 : (tt > 18.0 ? 0.0 : exp(-0.5 * ((tt - 8.0) / 5.0)^2))
+            s_tz = calculate_habitat_suitability(tt, z)
+            s_tz == 0.0 && return 0.0
             s_o2 = oo < 60.0 ? 0.0 : min(1.0, oo / 300.0)
 
-            return s_z * s_t * s_o2
+            return s_tz * s_o2
         end
     finally
         Tethys.close_tethys_storage(storage)

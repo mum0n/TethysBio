@@ -383,13 +383,14 @@ function fit_schaefer(
         return pred
     end
 
-    # Residuals are measured on relative deviations so that the objective is not
-    # dominated by the largest year, which otherwise lets a few high-abundance
-    # points dictate the entire fit.
-    n_scale = max(mean(abs, n_vals), 1e-6)
+    # Residuals are measured on the log scale (pointwise relative process error)
+    # so that low- and high-abundance years receive equal proportional weight and
+    # the fit is not dominated by a few high-abundance points.
+    eps_floor = max(1e-6, 1e-6 * mean(abs, n_vals))
+    log_obs = log.(max.(n_vals, eps_floor))
     function residual_sum(r_val::Float64, k_val::Float64)
         pred = simulate_trajectory(r_val, k_val)
-        return sum(((n_vals .- pred) ./ n_scale) .^ 2)
+        return sum((log_obs .- log.(max.(pred, eps_floor))) .^ 2)
     end
 
     # 3. Optimize (r, K) with Optim.jl. The coarse lattice only supplies starting

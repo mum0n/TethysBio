@@ -127,7 +127,14 @@ test_extended_r_parity <- function() {
   e_delta <- calculate_energy_change_r(200.0, 2.0, food_avail = 5.0)
   stopifnot(is.finite(e_delta))
   comps <- mortality_components_r(50.0, temp = 10.0, is_soft_shell = TRUE, shell_age_days = 5.0)
-  stopifnot(comps$thermal > 0 && comps$soft_shell > 0)
+  stopifnot(comps$thermal > 0 && comps$soft_shell > 0 && comps$total > 0)
+  c_cap <- mortality_components_r(50.0, temp = 25.0, hazard_cap = 0.005)
+  stopifnot(abs(c_cap$total - 0.005) < 1e-12)
+  comp_sum <- c_cap$base + c_cap$predation + c_cap$soft_shell + c_cap$starvation +
+    c_cap$thermal + c_cap$senescence + c_cap$cannibalism
+  stopifnot(abs(comp_sum - 0.005) < 1e-12)
+  stopifnot(sample_mortality_cause_r(comps) %in% c("base", "predation", "soft_shell", "starvation", "thermal", "senescence", "cannibalism"))
+  stopifnot(shell_condition_r(10.0) == 1L && shell_condition_r(100.0) == 2L && shell_condition_r(1500.0) == 5L)
 
   ag <- step_aggregate_groups_r(list(list(stage_idx = 11L, abundance = 100, age_days = 0, dd = 0)), temp = 4.0, dt = 1.0)
   stopifnot(length(ag$groups) >= 1)

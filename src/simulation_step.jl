@@ -339,7 +339,7 @@ function agent_step!(org::Organism, model)
         density_feedback = max(density_feedback(model), local_crowding_feedback(org, model)))
 
     if rand(abmrng(model)) < causes.total
-        cause = dominant_mortality_cause(causes)
+        cause = sample_mortality_cause(causes, abmrng(model))
         cause === :baseline && (model.deaths_baseline += 1)
         cause === :predation && (model.deaths_predation += 1)
         cause === :soft_shell && (model.deaths_soft_shell += 1)
@@ -360,7 +360,11 @@ function agent_step!(org::Organism, model)
     if in_fishing_season &&
        org.pos[1] > get(abmproperties(model), :no_take_line, 0) &&
        !in_exclusion
-        if now_lm
+        min_cc = params.fishery.min_harvest_shell_condition
+        harvest_eligible = now_lm &&
+            (!params.fishery.require_mature_harvest || org.is_mature) &&
+            (min_cc <= 1 || shell_condition(org, model.current_time; params = params) >= min_cc)
+        if harvest_eligible
             sel = selectivity(
                 org.behavior,
                 org.size;

@@ -71,7 +71,7 @@ export DEFAULT_FECUNDITY_MULTIPAROUS_INTERCEPT, DEFAULT_FECUNDITY_MULTIPAROUS_SL
 # Export organism dynamics and bioenergetics
 export calculate_energy_change, check_molt_conditions, perform_molt!
 export molt_probability, calculate_mortality_probability
-export mortality_components, dominant_mortality_cause
+export mortality_components, dominant_mortality_cause, sample_mortality_cause
 export shell_age_years, individuation_stage
 export NamedAggregate, total_sum
 export total_benthic_abundance, empirical_measured_abundance, benthic_carrying_capacity, benthic_density_feedback
