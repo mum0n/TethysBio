@@ -1,10 +1,21 @@
-# Individual and Agent Based Models (TethysBio) Documentation
-
-This document describes the architecture, mathematical formulations, command-line interface, and public API of the biological Individual and Agent Based Model (`TethysBio`) engine. The engine implements a high-performance, modular individual- and cohort-based simulation system for organismal population dynamics, bioenergetics, and harvest management.
-
-Species-specific biological processes (allometry, developmental thresholds, ecdysis, and reproduction) are fully decoupled from generic individual-based model (IBM) simulation logic via an extensible behavioral dispatch interface (`SpeciesBehavior`). A complete concrete implementation is provided for the snow crab (*Chionoecetes*).
-
 ---
+title: "Documentation for TethysBio, a Modular Individual- and Cohort-Based Modeling Framework for Crustacean Population Dynamics "
+header: "Choi 2026: TethysBio Snow Crab Individual-Based Model"
+date: "\\today"
+journal: "Canadian Journal of Fisheries and Aquatic Sciences"
+bibliography: references.bib
+author:
+  - name: Jae S. Choi
+    email: choi.jae.seok@gmail.com
+    orcid: 0000-0003-3632-5723
+affiliation:
+  - name: Fisheries and Oceans Canada, Bedford Institute of Oceanography, Dartmouth, NS, Canada
+keyword: |
+  Keywords: TethysBio, Chionoecetes opilio, individual-based model, Agents.jl, modular species dispatch, terminal molt, Boltzmann-Arrhenius phenology, bioenergetics, spermathecal storage, stock assessment, macro-ecological modeling
+abstract: |
+  This document describes the architecture, mathematical formulations, command-line interface, and public API of the biological Individual and Agent Based Model (`TethysBio`) engine. The engine implements a high-performance, modular individual- and cohort-based simulation system for organismal population dynamics, bioenergetics, and harvest management. Species-specific biological processes (allometry, developmental thresholds, ecdysis, and reproduction) are fully decoupled from generic individual-based model (IBM) simulation logic via an extensible behavioral dispatch interface (`SpeciesBehavior`). A complete concrete implementation is provided for the snow crab (*Chionoecetes*).
+---
+
 
 ## 1. Overview & Modular Architecture
 
