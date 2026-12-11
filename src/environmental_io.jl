@@ -340,8 +340,13 @@ end
     fetch_local_bathymetry!(env_params, output_dir; force = false, verbose = true)
 
 Ensure bathymetry data is present in the package-local data directory.
-If no pre-existing dataset is found, synthesizes an authoritative Scotian Shelf
-bathymetry dataset in Parquet format.
+
+Acquisition goes through the TethysBathy repository, which answers from a
+stored product when one covers the domain and otherwise fetches the preferred
+Tethys source. The resolved field is sampled onto the package grid and written
+as Parquet. When acquisition fails (for example offline with an empty
+repository) the analytic Scotian Shelf approximation is used, with a warning:
+it is a stand-in, not measured relief.
 """
 function fetch_local_bathymetry!(
     env_params::EnvironmentParams,
@@ -364,23 +369,33 @@ function fetch_local_bathymetry!(
     lons = collect(range(lon_min, lon_max, length = nx))
     lats = collect(range(lat_min, lat_max, length = ny))
 
+    elevation = try
+        bathy = TethysBathy.resolve_bathymetry_field(
+            region = (lon_min, lon_max, lat_min, lat_max),
+            verbose = verbose
+        )
+        itp = Tethys.get_bathymetry_interpolator(bathy.dataset)
+        [Float64(itp(ln, lt)) for ln in lons, lt in lats]
+    catch err
+        verbose && @warn "TethysBathy bathymetry resolution failed; using the " *
+                         "analytic Scotian Shelf approximation." exception = err
+        [-(90.0 + 28.0 * abs(lt - 45.0) + 10.0 * abs(ln + 60.0))
+         for ln in lons, lt in lats]
+    end
+
     rows_lon = Float64[]
     rows_lat = Float64[]
     rows_elev = Float64[]
-
     for j in 1:ny, i in 1:nx
-        ln = lons[i]
-        lt = lats[j]
-        depth = 90.0 + 28.0 * abs(lt - 45.0) + 10.0 * abs(ln + 60.0)
-        push!(rows_lon, ln)
-        push!(rows_lat, lt)
-        push!(rows_elev, -depth)
+        push!(rows_lon, lons[i])
+        push!(rows_lat, lats[j])
+        push!(rows_elev, elevation[i, j])
     end
 
     df = DataFrame(longitude = rows_lon, latitude = rows_lat, elevation = rows_elev)
     Parquet2.writefile(target, df; compression_codec = :zstd)
     if verbose
-        println("  [TethysBio] Generated local bathymetry Parquet -> $(target)")
+        println("  [TethysBio] Wrote local bathymetry Parquet -> $(target)")
     end
     return target
 end

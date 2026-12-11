@@ -86,7 +86,7 @@ TethysBio/
 
 `TethysBio` is independent of external database or lakehouse stores. Environmental inputs, downloaded caches, simulation results, plots, and scratch caches are stored locally under `data/`, `outputs/`, and `scratch/`; paths escaping the project directory are rejected.
 
-Bathymetry and hydrography are read from `data/environmental/` and `data/inputs/`. Missing ETOPO 2022 bathymetry and WOA23 climatology can be downloaded directly into the local store. `environmental_input_status` reports local availability, `assimilate_environmental_inputs` fetches missing datasets, and `read_assimilated_environment` returns the fields used by the simulation. The default configuration (`configs/default.toml`) uses synthetic environmental fields without downloading data, whereas `configs/snowcrab.toml` enables local assimilated fields (`use_geodata = true`).
+Bathymetry and hydrography are read from `data/environmental/` and `data/inputs/`. Missing bathymetry is resolved through the shared `TethysBathy` repository (`fetch_local_bathymetry!`) and cached locally; WOA23 climatology can be downloaded directly into the local store. `environmental_input_status` reports local availability, `assimilate_environmental_inputs` fetches missing datasets, and `read_assimilated_environment` returns the fields used by the simulation. The default configuration (`configs/default.toml`) uses synthetic environmental fields without downloading data, whereas `configs/snowcrab.toml` enables local assimilated fields (`use_geodata = true`).
 
 ## Performance, Scaling, and Stability Invariants
 

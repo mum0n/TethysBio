@@ -1596,6 +1596,7 @@ where \$w_{\\text{shallow}}(z)\$ smoothly tapers to zero at \$z_{\\min}\$.
 # Returns
 Habitat suitability index as a `Float64` in `[0.0, 1.0]`.
 """
+
 function calculate_habitat_suitability(
     temperature::Real,
     depth::Real;
@@ -1607,46 +1608,14 @@ function calculate_habitat_suitability(
     depth_min::Real = 20.0,
     temp_zero_threshold::Real = 10.0
 )::Float64
-    T = Float64(temperature)
-    z = abs(Float64(depth))
-    t_min = Float64(temp_pref_min)
-    t_max = max(Float64(temp_half) + 0.1, Float64(temp_zero_threshold))
-
-    # Thermal suitability S_T
-    s_t = if T <= (t_min - 2.0) || T >= t_max
-        0.0
-    elseif T < t_min
-        0.5 * (1.0 + cos(π * (t_min - T) / 2.0))
-    else
-        raw_prob = 1.0 / (1.0 + exp(temp_steepness * (T - temp_half)))
-        if T > temp_half
-            w_t = 0.5 * (1.0 + cos(π * (T - temp_half) / (t_max - temp_half)))
-            raw_prob * w_t
-        else
-            raw_prob
-        end
-    end
-
-    # Bathymetric depth suitability S_z:
-    # A Gaussian response around optimal depth (default 200 m, σ = 100 m) with a smooth
-    # shallow boundary taper at depth_min (20 m) and an open-ended deep tail.
-    s_z = if z <= depth_min
-        0.0
-    else
-        g_raw = exp(-0.5 * ((z - depth_opt) / depth_sigma)^2)
-        taper_width = min(40.0, max(1.0, depth_opt - depth_min))
-        w_shallow = if z < (depth_min + taper_width)
-            0.5 * (1.0 - cos(π * (z - depth_min) / taper_width))
-        else
-            1.0
-        end
-        g_raw * w_shallow
-    end
-
-    val = s_t * s_z
-    if val < 0.0 || val > 1.0
-        error("Analytical bounds violated in calculate_habitat_suitability: value $(val) outside [0.0, 1.0]")
-    end
-    return val
+    return TethysHabitat.habitat_suitability(
+        temperature, depth;
+        temp_pref_min = temp_pref_min,
+        temp_half = temp_half,
+        temp_steepness = temp_steepness,
+        depth_opt = depth_opt,
+        depth_sigma = depth_sigma,
+        depth_min = depth_min,
+        temp_zero_threshold = temp_zero_threshold
+    )
 end
-

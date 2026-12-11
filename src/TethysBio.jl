@@ -14,6 +14,9 @@ using Statistics
 using Parquet2
 using Interpolations
 using Tethys
+using TethysBathy
+using TethysClimateData
+using TethysHabitat
 using Zarr
 
 const _PROJECT_ROOT = normpath(joinpath(@__DIR__, ".."))

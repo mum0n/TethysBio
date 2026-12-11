@@ -60,7 +60,7 @@ end
 
 Construct a callable `(lon, lat, depth, month) -> Float64` evaluating habitat
 suitability from a unified environmental Zarr cube written by
-`Tethys.assimilate_regional_cube`.
+`TethysClimateData.assimilate_regional_cube`.
 """
 function build_cube_hsi_evaluator(cube_path::AbstractString)
     Tethys.is_cached(cube_path) || error("Cube not found: $(cube_path)")
@@ -71,7 +71,7 @@ function build_cube_hsi_evaluator(cube_path::AbstractString)
         haskey(storage.handle, "elevation") || error("$(cube_path) has no elevation")
         depths = haskey(storage.handle, "depth") ?
                  vec(Float64.(Tethys.read_storage_variable(storage, "depth"))) :
-                 Tethys.standard_ocean_depths()
+                 TethysClimateData.standard_ocean_depths()
 
         for name in ("temperature", "dissolved_oxygen")
             haskey(storage.handle, name) ||
@@ -131,36 +131,6 @@ function build_cube_hsi_evaluator(cube_path::AbstractString)
     end
 end
 
-"""
-    _interpolate_hsi(hsi_2d, years, s_idx, decimal_year; ref_doy=244.0) -> Float64
-
-Linear interpolation of the annual posterior-mean HSI for spatial unit `s_idx`
-at continuous time `decimal_year`, anchored at `ref_doy`.
-"""
-function _interpolate_hsi(
-    hsi_2d::AbstractMatrix{Float64},
-    years::AbstractVector{<:Integer},
-    s_idx::Integer,
-    decimal_year::Real;
-    ref_doy::Real = 244.0
-)::Float64
-    length(years) >= 2 || throw(ArgumentError(
-        "HSI interpolation requires at least 2 years, got $(length(years))."))
-    y_min = first(years)
-    y_max = last(years)
-    (y_min <= decimal_year < y_max + 1) || throw(DomainError(
-        decimal_year,
-        "Decimal year $decimal_year is outside HSI range [$y_min, $(y_max + 1))."))
-    t_off = (ref_doy - 1.0) / 365.25
-    u     = Float64(decimal_year) - t_off
-    u <= y_min && return hsi_2d[s_idx, 1]
-    u >= y_max && return hsi_2d[s_idx, length(years)]
-    y1 = floor(Int, u)
-    α  = u - Float64(y1)
-    t1 = y1 - y_min + 1
-    t2 = t1 + 1
-    return (1.0 - α) * hsi_2d[s_idx, t1] + α * hsi_2d[s_idx, t2]
-end
 
 """
     build_monthly_hsi_matrix(
@@ -177,31 +147,7 @@ function build_monthly_hsi_matrix(
     years::AbstractVector{<:Integer};
     ref_doy::Real = 244.0
 )::Tuple{Matrix{Float64}, Dict{Tuple{Int, Int}, Int}}
-    S, T = size(hsi_mean)
-    T == length(years) || error("hsi_mean has $T columns but years has length $(length(years))")
-    issorted(years) || error("years must be sorted in ascending order")
-
-    n_months = 12 * T
-    mat = Matrix{Float64}(undef, S, n_months)
-    lookup = Dict{Tuple{Int, Int}, Int}()
-    sizehint!(lookup, n_months)
-
-    col = 0
-    for yr in years
-        yr_int = Int(yr)
-        n_days_yr = Dates.isleapyear(yr_int) ? 366.0 : 365.0
-        for m in 1:12
-            col += 1
-            lookup[(yr_int, m)] = col
-            doy = Float64(Dates.dayofyear(Date(yr_int, m, 15)))
-            dec_yr = yr_int + (doy - 1.0) / n_days_yr
-            for s in 1:S
-                mat[s, col] = _interpolate_hsi(hsi_mean, years, s, dec_yr; ref_doy = ref_doy)
-            end
-        end
-    end
-
-    return mat, lookup
+    return TethysHabitat.monthly_hsi_matrix(hsi_mean, years; ref_doy = ref_doy)
 end
 
 """
@@ -210,6 +156,9 @@ end
 
 Load an HSI bundle from Hierarchical Zarr (`.zarr`), Apache Arrow (`.arrow`), or
 legacy JLD2 (`.jld2`) and compute derived summaries for movement modelling.
+
+Reading and validation are `TethysHabitat.read_hsi_bundle`; the monthly
+expansion below is a consumption convenience kept for existing callers.
 """
 function load_hsi_bundle(
     path::AbstractString;
@@ -218,25 +167,11 @@ function load_hsi_bundle(
     auids_key::AbstractString = "auids",
     ref_doy::Real             = 244.0
 )::NamedTuple
-    ispath(path) || error("HSI bundle not found: $(path)")
-    lower = lowercase(path)
-    endswith(lower, ".jld2") && error(
-        "Legacy .jld2 HSI bundles are no longer supported ($(path)). " *
-        "Convert to .zarr or .arrow with `Tethys.write_data`."
-    )
-    bundle = Tethys.read_data(path)
-    actual_hsi_key = if haskey(bundle, hsi_key)
-        hsi_key
-    elseif haskey(bundle, "sims")
-        "sims"
-    elseif haskey(bundle, "predictions")
-        "predictions"
-    else
-        hsi_key
-    end
-    hsi    = bundle[actual_hsi_key]
-    years  = bundle[years_key]
-    auids  = haskey(bundle, auids_key) ? bundle[auids_key] : collect(1:size(hsi, 1))
+    bundle = TethysHabitat.read_hsi_bundle(
+        path; hsi_key = hsi_key, years_key = years_key, auids_key = auids_key)
+    hsi    = bundle.hsi
+    years  = bundle.years
+    auids  = bundle.auids
 
     hsi_mean          = dropdims(mean(hsi, dims = 3), dims = 3)
     hsi_sd            = dropdims(std(hsi, dims = 3), dims = 3)
@@ -255,6 +190,17 @@ function load_hsi_bundle(
         monthly_hsi      = monthly_hsi,
         month_lookup     = month_lookup
     )
+end
+
+"""
+    hsi_repository_path() -> String
+
+Location of the canonical HSI series in the TethysHabitat repository, or the
+empty string when none is stored. Consumers prefer this over run-local files.
+"""
+function hsi_repository_path()::String
+    entry = TethysHabitat.hsi_repository_product()
+    return entry === nothing ? "" : TethysClimateData.dataset_location(entry)
 end
 
 function load_hsi_jld2(

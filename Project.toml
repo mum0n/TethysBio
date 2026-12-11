@@ -27,11 +27,17 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Tethys = "013929ef-fbce-4b30-8473-b78df773f4d1"
+TethysBathy = "2efb55ec-9b79-4990-8a0a-a9567198e9e8"
+TethysClimateData = "a993483b-f8d7-4576-8f61-6c9fba4c3b74"
+TethysHabitat = "9d68d27a-a329-4fb1-a112-b87e04ce2b74"
 ZMQ = "c2297ded-f4af-51ae-bb23-16f91089e4e1"
 Zarr = "0a941bbe-ad1d-11e8-39d9-ab76183a1d99"
 
 [sources]
 Tethys = {path = "..\\Tethys"}
+TethysBathy = {path = "..\\TethysBathy"}
+TethysClimateData = {path = "..\\TethysClimateData"}
+TethysHabitat = {path = "..\\TethysHabitat"}
 
 [compat]
 Base64 = "1.11.0"
@@ -46,6 +52,9 @@ Parquet2 = "0.2"
 Pluto = "1.1.0"
 PlutoUI = "0.7.83"
 Serialization = "1.11.0"
+TethysBathy = "0.1"
+TethysClimateData = "0.1"
+TethysHabitat = "0.1"
 ZMQ = "1.5.1"
 Zarr = "0.11.2"
 julia = "1.11.1"
