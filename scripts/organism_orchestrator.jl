@@ -38,8 +38,8 @@ Parse parameter variation string into a dictionary mapping parameter symbols
 to vectors of candidate values.
 
 # Supported Formats:
-- Comma-separated list: `"temp_base=3.5,4.5,5.5;food_max=8.0,10.0"`
-- Range specification: `"temp_base=3.0:1.0:5.0;benthic_carrying_capacity=200.0,300.0"`
+- Comma-separated list: `"temp_offset=3.5,4.5,5.5;food_max=8.0,10.0"`
+- Range specification: `"temp_offset=3.0:1.0:5.0;benthic_carrying_capacity=200.0,300.0"`
 
 # Returns
 `Dict{Symbol, Vector{Float64}}` of parameter candidates.
@@ -258,19 +258,19 @@ Parameter Variation Syntax:
 
 Examples:
     # 1. Vary temperature baseline and food abundance over a 2x2 parameter grid:
-    julia --project=. scripts/organism_orchestrator.jl --vary="temp_base=3.5,5.0;food_max=8.0,12.0"
+    julia --project=. scripts/organism_orchestrator.jl --vary="temp_offset=3.5,5.0;food_max=8.0,12.0"
 
     # 2. Step through temperature baseline across 3 to 6 °C:
-    julia --project=. scripts/organism_orchestrator.jl --range="temp_base=3.0:1.0:6.0" --days=1095
+    julia --project=. scripts/organism_orchestrator.jl --range="temp_offset=3.0:1.0:6.0" --days=1095
 
     # 3. Explore multi-parameter space and continue across all trials without early stop:
     julia --project=. scripts/organism_orchestrator.jl \\
-        --vary="temp_base=4.0,5.0;food_max=8.0,12.0;benthic_carrying_capacity=250.0,350.0" \\
+        --vary="temp_offset=4.0,5.0;food_max=8.0,12.0;benthic_carrying_capacity=250.0,350.0" \\
         --max_trials=10 --no-stop_on_first_pass
 
-Multi-Attribute Biological Stopping Criteria:
-    - Persistence: Living population >= 10% of carrying capacity (no extinction).
-    - Bounds: Living population <= 300% of carrying capacity (no explosion).
+Multi-Attribute Biological Stopping Criteria (thresholds from [criteria]):
+    - Persistence: Living population >= min_population (default 1, i.e. not extinct).
+    - Bounds: Peak living population <= max_population_multiple * carrying capacity.
     - Steady Size Structure: Relative shift in mean carapace width <= 20%.
     - Maturity Ogive Fidelity: Empirical maturity schedule matches theoretical
       logistic curves (RMSE <= 0.35).
@@ -425,9 +425,9 @@ function main_orchestrator()
     vary_dict = parse_vary_string(cli_opts[:vary_str])
     if isempty(vary_dict)
         println("\n [Notice] No parameter variation specified via --vary or --range.")
-        println(" Providing default sensitivity exploration on (temp_base, food_max)...")
+        println(" Providing default sensitivity exploration on (temp_offset, food_max)...")
         vary_dict = Dict(
-            :temp_base => [4.0, 5.0, 6.0],
+            :temp_offset => [4.0, 5.0, 6.0],
             :food_max => [8.0, 10.0, 12.0]
         )
     end

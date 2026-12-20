@@ -419,26 +419,31 @@ end
 """
     extract_stock_recruitment(model)
 
-Extract empirical stock-recruitment observations recorded within `model`.
+Hatch records recorded within `model`.
 
-If individual clutch recruitment records exist in
-`abmproperties(model)[:clutch_recruitment_records]`, they are returned as a `DataFrame`.
+If `abmproperties(model)[:clutch_hatch_records]` holds rows, they are returned as a
+`DataFrame`.
+
+Hatching releases stage-1 larvae. Settlement at stage 4 happens months later from
+an aggregate cohort that carries no clutch identity, so these records state
+hatchlings, not settled recruits; the annual method
+`extract_stock_recruitment(agent_df, model_df)` is the spawner-to-settled-recruit
+pairing.
 
 # Returns
 `DataFrame` with columns:
 - `time`: Hatch timestamp (days).
-- `spawners`: Maternal egg proxy in thousands (`eggs_count / 1000.0`).
-- `eggs_count`: Total eggs in clutch.
-- `mother_mass`: Maternal body mass in grams.
-- `recruits`: Settled Stage 4 benthic recruits from the clutch.
-- `recruits_per_spawner`: Ratio of recruits produced per unit spawner.
-- `density_feedback`: Density-dependent mortality multiplier at the time of
-  settlement, `1 + (N/K)^exponent`.
+- `spawners`: Maternal egg proxy in thousands (`egg_count / 1000.0`).
+- `egg_count`: Total eggs in the clutch.
+- `mother_size`, `mother_mass`: Maternal carapace width (mm) and body mass (g).
+- `hatchlings`: Stage-1 larvae released.
+- `hatchlings_per_spawner`: Hatchlings per unit spawner proxy.
+- `density_feedback`: Crowding multiplier at hatching, `1 + (N/K)^exponent`.
 """
 function extract_stock_recruitment(model)
     props = abmproperties(model)
-    if haskey(props, :clutch_recruitment_records)
-        raw_df = props[:clutch_recruitment_records]
+    if haskey(props, :clutch_hatch_records)
+        raw_df = props[:clutch_hatch_records]
         if nrow(raw_df) > 0
             df = DataFrame(
                 time = raw_df.hatch_time,
@@ -446,11 +451,11 @@ function extract_stock_recruitment(model)
                 egg_count = raw_df.egg_count,
                 mother_size = raw_df.mother_size,
                 mother_mass = raw_df.mother_mass,
-                recruits = raw_df.recruits_settled,
+                hatchlings = raw_df.hatchlings,
                 density_feedback = raw_df.density_feedback
             )
-            df.recruits_per_spawner = [
-                (df.spawners[i] > 0.0) ? (df.recruits[i] / df.spawners[i]) : 0.0
+            df.hatchlings_per_spawner = [
+                (df.spawners[i] > 0.0) ? (df.hatchlings[i] / df.spawners[i]) : 0.0
                 for i in 1:nrow(df)
             ]
             return df
@@ -463,9 +468,9 @@ function extract_stock_recruitment(model)
         egg_count = Int[],
         mother_size = Float64[],
         mother_mass = Float64[],
-        recruits = Int[],
+        hatchlings = Int[],
         density_feedback = Float64[],
-        recruits_per_spawner = Float64[]
+        hatchlings_per_spawner = Float64[]
     )
 end
 
@@ -529,35 +534,45 @@ function extract_stock_recruitment(
     res_recruits = Int[]
     res_rps = Float64[]
 
+    # Cumulative counters are step functions of time, so the value at a window
+    # boundary is the last sample at or before it. Reading `first(sub).counter`
+    # and `last(sub).counter` instead loses the increment between the previous
+    # window's last sample and this window's first one.
+    ordered = sort(model_df, :time)
+    function counter_at(column::Symbol, t::Real)
+        value = 0.0
+        for row in eachrow(ordered)
+            row.time <= t || break
+            value = Float64(row[column])
+        end
+        return value
+    end
+
     for y in 1:n_cohorts
         t_spawn_start = (y - 1) * window
         t_spawn_end = y * window
         t_rec_start = t_spawn_start + lag
         t_rec_end = t_spawn_end + lag
 
-        sub_spawn = filter(r -> t_spawn_start <= r.time <= t_spawn_end, model_df)
-        sub_rec = filter(r -> t_rec_start <= r.time <= t_rec_end, model_df)
+        delta_eggs = round(Int, counter_at(:total_eggs_spawned, t_spawn_end) -
+                                counter_at(:total_eggs_spawned, t_spawn_start))
+        delta_rec = round(Int, counter_at(:total_recruits_settled, t_rec_end) -
+                               counter_at(:total_recruits_settled, t_rec_start))
+        if delta_eggs < 0 || delta_rec < 0
+            error("Cumulative counters decreased over a window; expected monotone " *
+                  "egg and recruit totals. Got eggs=$(delta_eggs), recruits=$(delta_rec).")
+        end
 
-        if nrow(sub_spawn) >= 1 && nrow(sub_rec) >= 1
-            eggs_start = first(sub_spawn).total_eggs_spawned
-            eggs_end = last(sub_spawn).total_eggs_spawned
-            delta_eggs = max(0, eggs_end - eggs_start)
+        s_val = delta_eggs / 1000.0
+        rps_val = (s_val > 0.0) ? (delta_rec / s_val) : 0.0
 
-            rec_start = first(sub_rec).total_recruits_settled
-            rec_end = last(sub_rec).total_recruits_settled
-            delta_rec = max(0, rec_end - rec_start)
-
-            s_val = delta_eggs / 1000.0
-            rps_val = (s_val > 0.0) ? (delta_rec / s_val) : 0.0
-
-            if delta_eggs > 0 || delta_rec > 0
-                push!(res_year, y)
-                push!(res_t_spawn, t_spawn_start)
-                push!(res_spawners, s_val)
-                push!(res_eggs, delta_eggs)
-                push!(res_recruits, delta_rec)
-                push!(res_rps, rps_val)
-            end
+        if delta_eggs > 0 || delta_rec > 0
+            push!(res_year, y)
+            push!(res_t_spawn, t_spawn_start)
+            push!(res_spawners, s_val)
+            push!(res_eggs, delta_eggs)
+            push!(res_recruits, delta_rec)
+            push!(res_rps, rps_val)
         end
     end
 
@@ -723,8 +738,19 @@ function summarize_stock_recruitment(sr_df::DataFrame; fits = nothing)
         return "No stock-recruitment records available for analysis."
     end
 
+    # The table may come from either extractor: the annual method carries
+    # `recruits` (settled stage 4), the clutch method `hatchlings` (stage 1).
+    recruit_col = (:recruits in propertynames(sr_df)) ? :recruits :
+                  ((:hatchlings in propertynames(sr_df)) ? :hatchlings : nothing)
+    recruit_col === nothing && error(
+        "Stock-recruitment table has neither a `recruits` nor a `hatchlings` column.")
+    ratio_col = (recruit_col === :recruits) ? :recruits_per_spawner :
+                :hatchlings_per_spawner
+    ratio_vals = hasproperty(sr_df, ratio_col) ? sr_df[!, ratio_col] :
+                 (sr_df[!, recruit_col] ./ max.(sr_df.spawners, eps()))
+
     actual_fits = (fits === nothing) ?
-        fit_stock_recruitment(sr_df.spawners, sr_df.recruits) : fits
+        fit_stock_recruitment(sr_df.spawners, sr_df[!, recruit_col]) : fits
 
     buf = IOBuffer()
     println(buf, "="^70)
@@ -732,8 +758,9 @@ function summarize_stock_recruitment(sr_df::DataFrame; fits = nothing)
     println(buf, "="^70)
     println(buf, " Observations (cohorts/clutches) : ", n)
     println(buf, " Mean Spawner Index              : ", round(mean(sr_df.spawners), digits = 2))
-    println(buf, " Mean Recruitment                : ", round(mean(sr_df.recruits), digits = 2), " recruits")
-    println(buf, " Mean Recruits / Spawner         : ", round(mean(sr_df.recruits_per_spawner), digits = 3))
+    println(buf, " Mean Recruitment                : ",
+            round(mean(sr_df[!, recruit_col]), digits = 2), " (", recruit_col, ")")
+    println(buf, " Mean Recruits / Spawner         : ", round(mean(ratio_vals), digits = 3))
     println(buf, "-"^70)
 
     if actual_fits.is_fitted

@@ -18,6 +18,7 @@ function plot_bottom_temperature_cycle(
     temp_offset::Real = 0.0,
     temp_multiplier::Real = 1.0,
     phase_day::Real = 80.0,
+    days_per_year::Int = 365,
     depth::Union{Nothing, Real} = nothing
 )
     # Regional shelf bathymetric and thermal climatology formulation
@@ -32,8 +33,8 @@ function plot_bottom_temperature_cycle(
     base_amp = max(0.5, 5.0 * exp(-d_val / 100.0))
     amp = base_amp * temp_multiplier
 
-    days = 1:365
-    temps = [mean_t + amp * sin(2.0 * π * (d - phase_day) / 365.0) for d in days]
+    days = 1:days_per_year
+    temps = [mean_t + amp * sin(2.0 * π * (d - phase_day) / days_per_year) for d in days]
 
     fig = Figure(size = (600, 480))
     ax = Axis(
@@ -59,10 +60,14 @@ function plot_bottom_temperature_cycle(
 end
 
 """
-    plot_dashboard_spatial(model, params; sim_days=0, horizon_days=730, sim_status="STOPPED", background_layer=:habitat_quality) -> Figure
+    plot_dashboard_spatial(model, params; sim_days=0, horizon_days=730,
+                           sim_status="STOPPED", background_layer=:habitat_quality,
+                           exclusion_boxes=nothing) -> Figure
 
-Render the spatial habitat raster (Habitat Quality HSI with `:viridis` colormap, bottom temperature
-with `:thermal`, or seabed depth with `:deep`) overlaid with organism particles colored via `organism_color` and sized via `organism_size`.
+Render one environmental layer as a heatmap -- Habitat Quality (HSI), seabed depth,
+or bottom temperature, each on the shared custom palette -- overlaid with organism
+particles coloured by `organism_color` and sized from carapace width. Active
+exclusion boxes are drawn as rectangles.
 """
 function plot_dashboard_spatial(
     model,
@@ -208,7 +213,7 @@ function plot_dashboard_stages(model, params; sim_days::Real = 0)
     n_fem_st = params.organism.max_stage_female - params.organism.juvenile_max_stage + 1
     max_stage = params.organism.max_stage_male
     
-    larval_cnt = larval_stage_count(SpeciesBehaviorImpl())
+    larval_cnt = larval_stage_count(SpeciesBehaviorImpl(params.species))
     st_labels = [cohort_stage_label(s, params, larval_cnt) for s in 0:max_stage]
     first_agent_cat = 2 + n_agg
     n_cats = length(st_labels)
@@ -325,7 +330,9 @@ function plot_dashboard_ogive(model, params; sim_days::Real = 0)
     )
     
     living_now = collect(allagents(model))
-    bins = 20.0:10.0:150.0
+    # The last bin is open-ended above 160 mm: males reach L_inf = 160, and the
+    # axis extends to 165, so stopping the bins at 150 silently dropped them.
+    bins = 20.0:10.0:170.0
     n_bins = length(bins) - 1
     m_pts = Point2f[]
     f_pts = Point2f[]
@@ -358,7 +365,8 @@ function plot_dashboard_macro(
     agent_df::DataFrame,
     model_df::Union{DataFrame, Nothing},
     annual_df::DataFrame;
-    sim_days::Real = 0
+    sim_days::Real = 0,
+    leslie_params::LeslieParams = LeslieParams()
 )
     day_i = round(Int, sim_days)
     yr_f = round(sim_days / 365.0, digits = 1)
@@ -399,7 +407,8 @@ function plot_dashboard_macro(
     if nrow(annual_df) >= 3
         try
             stage_mat, catch_mat, yrs = extract_annual_stage_matrix(annual_df)
-            les_fit = fit_generalized_leslie_model(stage_mat, catch_mat; years = yrs)
+            les_fit = fit_generalized_leslie_model(stage_mat, catch_mat; years = yrs,
+                                                   leslie_params = leslie_params)
             m_comp = compare_macro_models(annual_df, les_fit; lag = 1)
             
             times_ann = Float64.(annual_df.time)
@@ -422,7 +431,8 @@ function plot_dashboard_macro(
             l_sch = m_comp.label_schaefer
             l_dd  = m_comp.label_delay_diff
             l_les = m_comp.label_leslie
-        catch
+        catch err
+            @warn "Macro-model comparison failed; the panel shows observed series only" exception = err
         end
     end
     
@@ -445,8 +455,8 @@ function plot_dashboard_stock_recruitment(annual_df::DataFrame; sim_days::Real =
     fig = Figure(size = (760, 520))
     ax = Axis(
         fig[1, 1],
-        title = "Stock-Recruitment: Male Component (Day $(day_i) / Year $(yr_f))",
-        xlabel = "log10(Annual Eggs / 2)",
+        title = "Stock-Recruitment: Eggs to Male Recruits (Day $(day_i) / Year $(yr_f))",
+        xlabel = "log10(Annual Egg Production)",
         ylabel = "log10(Males at Recruitment Stage)",
         limits = (0.0, 10.0, 0.0, 10.0),
         titlesize = 16,
@@ -467,7 +477,7 @@ function plot_dashboard_stock_recruitment(annual_df::DataFrame; sim_days::Real =
     
     if nrow(annual_df) >= 2 && rec_col !== nothing && eggs_col in propertynames(annual_df)
         for yr in 1:(nrow(annual_df) - 1)
-            s_val = Float64(annual_df[!, eggs_col][yr]) / 2.0
+            s_val = Float64(annual_df[!, eggs_col][yr])
             r_val = Float64(annual_df[!, rec_col][yr + 1])
             if s_val > 0.0 && r_val > 0.0
                 push!(spawners_raw, s_val)

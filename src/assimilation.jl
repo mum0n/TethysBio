@@ -163,7 +163,11 @@ function assimilate_environmental_inputs(env_params::EnvironmentParams;
         hydro_target = fetch_local_hydrography!(
             env_params, store; force = force, verbose = verbose
         )
-        push!(written, "hydrography")
+        if hydro_target === nothing
+            @warn "hydrography could not be assimilated; the store will report it as absent" store = store
+        else
+            push!(written, "hydrography")
+        end
     else
         push!(skipped, "hydrography")
         verbose && println("  [assimilate] hydrography: already in the store, skipped")
@@ -196,14 +200,18 @@ function assimilate_environmental_inputs(env_params::EnvironmentParams;
 end
 
 """
-    read_assimilated_environment(env_params) -> (; depth, temperature, monthly, hydro)
+    read_assimilated_environment(env_params; grid = (100, 100))
 
 The assimilated store, read back the same way a simulation reads it.
 
-`depth` is the bathymetry field on the configured grid, `temperature` the bottom and pelagic
-field for the configured month, and `monthly` the twelve-month series. Calling this after
-`assimilate_environmental_inputs` is the reader side of the same contract: one directory, and
-no knowledge of where any product was published.
+Returns the NamedTuple of `build_geodata_environmental_fields`:
+`(depth, temperature, surface_temperature, hsi, monthly_bottom, monthly_surface)`.
+`depth` is the bathymetry field on `grid`, `temperature` the bottom and
+`surface_temperature` the pelagic field for the configured month,
+`monthly_bottom`/`monthly_surface` the twelve-month series, and `hsi` the habitat
+suitability derived from them. Calling this after
+`assimilate_environmental_inputs` is the reader side of the same contract: one
+directory, and no knowledge of where any product was published.
 """
 function read_assimilated_environment(
     env_params::EnvironmentParams;

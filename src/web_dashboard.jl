@@ -153,17 +153,26 @@ function initial_dashboard_state(config::AbstractDict)
     cfg[:aoi_lat] = lat
     cfg[:aoi_span_km] = span_km
     cfg[:use_geodata] = get(cfg, :use_geodata, true)
-    cfg[:grid] = get(cfg, :grid, (1000, 1000))
-    cfg[:grid_nx] = cfg[:grid][1]
-    cfg[:grid_ny] = cfg[:grid][2]
-    n_ag = get(cfg, :n_agents, 120)
-    if n_ag == 0
+    # Keep the `(nx, ny)` pair and the two scalar spellings in agreement. An
+    # explicit grid_nx/grid_ny is not discarded when the pair is absent.
+    if !haskey(cfg, :grid)
+        cfg[:grid] = (Int(get(cfg, :grid_nx, 1000)), Int(get(cfg, :grid_ny, 1000)))
+    end
+    cfg[:grid_nx] = Int(cfg[:grid][1])
+    cfg[:grid_ny] = Int(cfg[:grid][2])
+    # `nothing` is the auto value. An explicit zero is a valid request for an
+    # empty individuated stock (the aggregate cohorts still seed) and is kept.
+    n_ag = get(cfg, :n_agents, nothing)
+    if n_ag === nothing
         n_ag = 120
     end
     cfg[:n_agents] = n_ag
     model = TETHYSBIO.initialize_model(cfg; n_agents = n_ag)
     agent_data, model_data = TETHYSBIO.run_simulation(model, 0)
-    annual_data = TETHYSBIO.extract_annual_production(agent_data, model_data)
+    annual_data = TETHYSBIO.extract_annual_production(
+        agent_data, model_data;
+        recruitment_stage = model.params.species.recruitment_stage
+    )
     return DashboardState(
         cfg, model, agent_data, model_data, annual_data, 0,
         max(1, Int(get(cfg, :days, 730))), 10, :depth, false,
@@ -179,7 +188,7 @@ end
 
 function rebuild_model!(state::DashboardState)
     n_ag = get(state.config, :n_agents, 120)
-    if n_ag == 0
+    if n_ag === nothing
         n_ag = 120
     end
     state.config[:n_agents] = n_ag
@@ -187,7 +196,10 @@ function rebuild_model!(state::DashboardState)
     state.model = TETHYSBIO.initialize_model(state.config; n_agents = n_ag)
     Agents.abmproperties(state.model)[:exclusion_boxes] = copy(state.exclusion_boxes)
     state.agent_data, state.model_data = TETHYSBIO.run_simulation(state.model, 0)
-    state.annual_data = TETHYSBIO.extract_annual_production(state.agent_data, state.model_data)
+    state.annual_data = TETHYSBIO.extract_annual_production(
+        state.agent_data, state.model_data;
+        recruitment_stage = state.model.params.species.recruitment_stage
+    )
     state.current_day = 0
     state.needs_reset = false
     return state
@@ -198,11 +210,28 @@ function update_live_parameters!(state::DashboardState, overrides::Dict{Symbol, 
     params = Agents.abmproperties(state.model)[:params]
     new_params = TETHYSBIO.reconstruct_params(params; overrides...)
     Agents.abmproperties(state.model)[:params] = new_params
-    if any(k -> k in (:temp_pref_min, :temp_pref_opt, :temp_pref_max, :depth_opt, :depth_sigma), keys(overrides))
+    # The organisms and the species-behavior slot hold their own `SpeciesBehavior`
+    # instances, built when they were created. Replacing only `params` left every
+    # species-level slider (maturity ogive, growth, fecundity) inert, because the
+    # agents never consult `model.params.species`. Rebuild and re-point them.
+    if any(k -> k in fieldnames(TETHYSBIO.SpeciesParams), keys(overrides))
+        new_behavior = TETHYSBIO.SpeciesBehaviorImpl(new_params.species)
+        Agents.abmproperties(state.model)[:species_behavior] = new_behavior
+        for org in TETHYSBIO.allagents(state.model)
+            org.behavior = new_behavior
+        end
+    end
+    # The HSI field depends on the thermal/depth envelope *and* on the habitat
+    # multiplier and offset, so all of them trigger the recompute. It used to
+    # omit the two habitat modifiers, leaving the field inconsistent with the
+    # parameters the panels were reading.
+    hsi_keys = (:temp_pref_min, :temp_pref_opt, :temp_pref_max, :depth_opt,
+                :depth_sigma, :habitat_offset, :habitat_multiplier)
+    if any(k -> k in hsi_keys, keys(overrides))
         env = new_params.environment
         nx, ny = size(state.model.habitat_quality_field)
         for j in 1:ny, i in 1:nx
-            state.model.habitat_quality_field[i, j] = TETHYSBIO.calculate_habitat_suitability(
+            raw = TETHYSBIO.calculate_habitat_suitability(
                 state.model.temperature_field[i, j],
                 state.model.depth_field[i, j];
                 temp_pref_min = env.temp_pref_min,
@@ -211,6 +240,8 @@ function update_live_parameters!(state::DashboardState, overrides::Dict{Symbol, 
                 depth_opt = env.depth_opt,
                 depth_sigma = env.depth_sigma
             )
+            state.model.habitat_quality_field[i, j] = clamp(
+                raw * env.habitat_multiplier + env.habitat_offset, 0.0, 1.0)
         end
     end
 end
@@ -232,6 +263,13 @@ function update_control_values!(state::DashboardState, values)
             state.config[:grid] = (resolution, resolution)
             state.config[:grid_nx] = resolution
             state.config[:grid_ny] = resolution
+        elseif key === :grid_nx || key === :grid_ny
+            current = get(state.config, :grid, (1000, 1000))
+            nx = key === :grid_nx ? round(Int, Float64(raw_value)) : Int(current[1])
+            ny = key === :grid_ny ? round(Int, Float64(raw_value)) : Int(current[2])
+            state.config[:grid] = (nx, ny)
+            state.config[:grid_nx] = nx
+            state.config[:grid_ny] = ny
         elseif key in (:sim_status, :current_day, :tick, :update_interval, :sim_years)
             continue
         else
@@ -298,7 +336,8 @@ function advance_to_day!(state::DashboardState, requested_day::Int)
             append_observations!(state.model_data, next_model)
             state.current_day = round(Int, maximum(state.agent_data.time))
             state.annual_data = TETHYSBIO.extract_annual_production(
-                state.agent_data, state.model_data
+                state.agent_data, state.model_data;
+                recruitment_stage = state.model.params.species.recruitment_stage
             )
         end
     end
@@ -311,14 +350,15 @@ function svg_data_uri(figure)
     return "data:image/svg+xml;base64," * base64encode(take!(io))
 end
 
-function render_dashboard_images(state::DashboardState)
+function render_dashboard_images(state::DashboardState;
+                                 sim_status::AbstractString = "stopped")
     CairoMakie.activate!()
     params = Agents.abmproperties(state.model)[:params]
     figures = (
         :spatial => TETHYSBIO.plot_dashboard_spatial(
             state.model, params; sim_days = state.current_day,
             horizon_days = state.horizon_days, background_layer = state.background_layer,
-            exclusion_boxes = state.exclusion_boxes
+            exclusion_boxes = state.exclusion_boxes, sim_status = sim_status
         ),
         :environment => TETHYSBIO.plot_dashboard_environmental_distributions(
             state.model; sim_days = state.current_day
@@ -337,7 +377,7 @@ function render_dashboard_images(state::DashboardState)
         ),
         :macro => TETHYSBIO.plot_dashboard_macro(
             state.agent_data, state.model_data, state.annual_data;
-            sim_days = state.current_day
+            sim_days = state.current_day, leslie_params = params.leslie
         ),
         :recruitment => TETHYSBIO.plot_dashboard_stock_recruitment(
             state.annual_data; sim_days = state.current_day
@@ -346,7 +386,9 @@ function render_dashboard_images(state::DashboardState)
             Float64(get(state.config, :aoi_lon, -59.0)),
             Float64(get(state.config, :aoi_lat, 45.0));
             temp_offset = Float64(get(state.config, :temp_offset, 0.0)),
-            temp_multiplier = Float64(get(state.config, :temp_multiplier, 1.0))
+            temp_multiplier = Float64(get(state.config, :temp_multiplier, 1.0)),
+            phase_day = Float64(get(state.config, :temp_seasonal_phase_day, 80.0)),
+            days_per_year = round(Int, Float64(get(state.config, :days_per_year, 365.0)))
         )
     )
     return Dict(name => svg_data_uri(figure) for (name, figure) in figures)
@@ -365,15 +407,15 @@ const DASHBOARD_PANELS = (
 )
 
 const DASHBOARD_PANEL_TOOLTIPS = Dict{Symbol, String}(
-    :spatial => "Spatial Lattice & Axes Guide — X/Y Axes: 2D grid coordinates [1, G] in cells (1:1 isometric scale, physical width = unit_meters). Overlays 7 Lagrangian organism classes onto the selected Eulerian habitat layer (Depth, Bottom Temperature, or HSI). Assumptions: closed reflective boundaries; 9-point Moore softmax habitat taxis with C⁰-bilinear B×B crowding escape and 8-direction probes from inhospitable cells.",
-    :environment => "Environmental Distributions & Axes Guide — 24-bin spatial histograms across all sampled grid cells (Y-Axis: cell count; X-Axis: linear physical/index units). Left: Seabed Depth (m, marine habitat ≥ 20 m, peak suitability ≥ depth_opt); Center: Bottom Temperature (°C, fixed annual climatological bounds; drives Arrhenius metabolism, degree-days, and thermal stress); Right: Habitat Suitability Index HSI = S_T(T) × S_z(z) ∈ [0, 1].",
-    :abundance => "Abundance Trajectories & Axes Guide — X-Axis: Elapsed Simulation Time (days, linear scale); Y-Axis: log10(count) (base-10 logarithm of live headcount, log10(max(1, N))). Tracks Total Living benthic crabs, Mature Females (spawning stock), Mature Males, and fishable Legal Males (CW ≥ 95 mm).",
-    :stages => "Stage Distribution & Axes Guide — X-Axis: 20 discrete ontogenetic stages (Stage 0 brooded egg, Stages 1–3 pelagic zoea I/II & megalopa, Stages 4–19 benthic instars j1–j16); Y-Axis: log10(count) of living organisms by sex. Assumptions: females reach terminal maturity by Stage 16 (L∞ = 95 mm); males continue molting up to Stage 19 (L∞ = 160 mm).",
-    :size => "Size Frequency KDE & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale [0, 165]) with dashed red legal size threshold (95 mm); Y-Axis: Population-weighted Gaussian Kernel Density (normalized by total living benthic crabs so the integral of each curve equals that demographic group's fraction of the benthic stock).",
-    :ogive => "Maturity Ogives & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale [20, 160]); Y-Axis: Probability [0, 1] of terminal morphometric maturity P(Mature | CW, T) or commercial trap retention S(CW). Solid curves show theoretical log-logistic ogives (Male L50 = 91.8 mm, Female L50 = 51.6 mm at T_ref = 4 °C, shifting -2 mm/°C); markers show empirical binned maturity proportions from live agents; dashed curve shows logistic trap selectivity (S50 = 95 mm, σ = 5 mm).",
-    :macro => "Macro-Model Fits & Axes Guide — X-Axis: Simulation Year (linear annual scale); Y-Axis: Fishable Legal Male Biomass B_t and Catch C_t (kg, linear scale). Compares individual-based legal male biomass against fitted discrete-time Schaefer surplus production B_{t+1} = B_t + r·B_t(1 − B_t/K) − C_t and Deriso-Schnute Delay-Difference B_{t+1} = s(B_t − C_t) + R_{t+1} trajectories.",
-    :recruitment => "Stock-Recruitment & Axes Guide — X-Axis: log10(Male Egg Production) in spawning year t (0.5 × annual extruded eggs); Y-Axis: log10(Males at Recruitment Stage) in year t+1. Fits Ricker R = α·S·exp(-β·S) (overcompensatory cannibalism/crowding) and Beverton-Holt R = α·S/(1 + β·S) (asymptotic nursery habitat ceiling).",
-    :temp_cycle => "Climatology & Axes Guide — X-Axis: Day of Year (linear calendar scale 1–365, Jan–Dec); Y-Axis: Bottom Temperature (°C, linear scale [-1, 7] °C). Models the annual benthic thermal cycle T(d) = T_mean(z, lat) + A(z)·sin(2π(d − 80)/365) with depth-attenuated seasonal amplitude A(z) and teal 0–4 °C stenothermal preference band."
+    :spatial => "Spatial Lattice & Axes Guide — X/Y Axes: 2D grid coordinates [1, G] in cells (1:1 isometric scale, physical width = unit_meters). Overlays Lagrangian organism classes onto the selected Eulerian habitat layer (Depth, Bottom Temperature, or HSI). Assumptions: closed reflective boundaries; softmax habitat taxis over the movement neighbourhood with C⁰-bilinear B×B crowding escape and 8-direction probes from inhospitable cells.",
+    :environment => "Environmental Distributions & Axes Guide — 24-bin spatial histograms across all sampled grid cells (Y-Axis: cell count; X-Axis: linear physical/index units). Left: Seabed Depth (m, marine habitat ≥ 20 m, suitability peaking at depth_opt); Center: Bottom Temperature (°C, fixed annual climatological bounds; drives Arrhenius metabolism, degree-days, and thermal stress); Right: Habitat Suitability Index HSI = S_T(T) × S_z(z) ∈ [0, 1].",
+    :abundance => "Abundance Trajectories & Axes Guide — X-Axis: Elapsed Simulation Time (days, linear scale); Y-Axis: log10(count) (base-10 logarithm of live headcount, log10(max(1, N))). Tracks Total Living benthic crabs, Mature Females (spawning stock), Mature Males, and fishable Legal Males (the legal-size test from [fishery]).",
+    :stages => "Stage Distribution & Axes Guide — X-Axis: one stem per developmental stage up to max_stage_male (stage 0 brooded egg, stages 1–3 pelagic zoea I/II & megalopa, stage 4+ benthic instars); Y-Axis: log10(count) of living organisms by sex. Stage labels and terminal stages come from [organism].",
+    :size => "Size Frequency KDE & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale [0, 165]) with the legal-size reference from [fishery]; Y-Axis: Population-weighted Gaussian Kernel Density (normalized by total living benthic crabs so the integral of each curve equals that demographic group's fraction of the benthic stock).",
+    :ogive => "Maturity Ogives & Axes Guide — X-Axis: Carapace Width CW (mm, linear scale); Y-Axis: Probability [0, 1] of morphometric maturity P(Mature | CW, T) or commercial trap retention S(CW). Solid curves show the per-ecdysis log-logistic ogives and dotted curves the cumulative 'has ever matured' probability; markers show empirical binned maturity proportions from live agents; the selectivity curve is the logistic trap ogive at the configured legal size.",
+    :macro => "Macro-Model Fits & Axes Guide — X-Axis: Simulation Time (days for the series, annual samples for the fits); Y-Axis: Fishable Legal Male Biomass B_t and cumulative Catch C_t (kg, linear scale). Compares individual-based legal male biomass against fitted discrete-time Schaefer surplus production B_{t+1} = B_t + r·B_t(1 − B_t/K) − C_t and Deriso-Schnute Delay-Difference trajectories.",
+    :recruitment => "Stock-Recruitment & Axes Guide — X-Axis: log10(Annual Egg Production) in spawning year t; Y-Axis: log10(Males at Recruitment Stage) in year t+1. Fits Ricker R = α·S·exp(-β·S) (overcompensatory cannibalism/crowding) and Beverton-Holt R = α·S/(1 + β·S) (asymptotic nursery habitat ceiling).",
+    :temp_cycle => "Climatology & Axes Guide — X-Axis: Day of Year (linear calendar scale, Jan–Dec); Y-Axis: Bottom Temperature (°C, linear scale). Models the annual benthic thermal cycle T(d) = T_mean(z, lat) + A(z)·sin(2π(d − phase_day)/days_per_year) with depth-attenuated seasonal amplitude A(z) and the 0–4 °C stenothermal preference band."
 )
 
 function dashboard_panel(name::Symbol, title::String, image)
@@ -400,20 +442,26 @@ function dashboard_panel(name::Symbol, title::String, image)
     )
 end
 
-const _SIM_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+# Month lengths are derived from the single calendar table in `types.jl`
+# (`CALENDAR_MONTH_END`) rather than restated here.
+const _SIM_MONTH_DAYS = Tuple(diff(vcat(0, collect(TETHYSBIO.CALENDAR_MONTH_END))))
 
 """
-    format_sim_date(day::Real) -> String
+    format_sim_date(day::Real; days_per_year::Real = 365.0) -> String
 
 Format a simulation day count as `Year-Month-Day` starting at Year 0 (`0-01-01`).
+`days_per_year` follows `SimulationParams.days_per_year`, so a leap-year
+calendar reports the correct month and day.
 """
-function format_sim_date(day::Real)
+function format_sim_date(day::Real; days_per_year::Real = 365.0)
+    dpy = max(1, round(Int, Float64(days_per_year)))
     d = max(0, floor(Int, Float64(day)))
-    yr = div(d, 365)
-    rem = mod(d, 365)
+    yr = div(d, dpy)
+    rem = mod(d, dpy)
+    leap = dpy >= 366
     mo = 1
     for m in 1:12
-        md = _SIM_MONTH_DAYS[m]
+        md = _SIM_MONTH_DAYS[m] + ((m == 2 && leap) ? 1 : 0)
         if rem < md
             mo = m
             break
@@ -434,7 +482,9 @@ function apply_browser_message!(state::DashboardState, message, status, images)
             update_area_of_interest!(state, value)
             lon_f = round(Float64(get(value, "lon", 0.0)), digits = 2)
             lat_f = round(Float64(get(value, "lat", 0.0)), digits = 2)
-            status[] = "AOI updated: $(lat_f)°N, $(lon_f)°W; model will reset on next transport update."
+            lon_hemi = lon_f >= 0 ? "E" : "W"
+            lat_hemi = lat_f >= 0 ? "N" : "S"
+            status[] = "AOI updated: $(abs(lat_f))°$(lat_hemi), $(abs(lon_f))°$(lon_hemi); model will reset on next transport update."
             updated = render_dashboard_images(state)
             for (name, _) in DASHBOARD_PANELS
                 images[name][] = updated[name]
@@ -455,7 +505,7 @@ function apply_browser_message!(state::DashboardState, message, status, images)
                 status[] = "Exclusion area cleared."
             else
                 box = TETHYSBIO.ExclusionBox(
-                    id = 1,
+                    id = length(state.exclusion_boxes) + 1,
                     name = "MPA-Custom",
                     xmin = min(xmin, xmax),
                     xmax = max(xmin, xmax),
@@ -463,10 +513,10 @@ function apply_browser_message!(state::DashboardState, message, status, images)
                     ymax = max(ymin, ymax),
                     active = true
                 )
-                state.exclusion_boxes = [box]
+                push!(state.exclusion_boxes, box)
                 Agents.abmproperties(state.model)[:exclusion_boxes] =
                     copy(state.exclusion_boxes)
-                status[] = "Exclusion area set: X [$(round(Int, box.xmin))–$(round(Int, box.xmax))], Y [$(round(Int, box.ymin))–$(round(Int, box.ymax))]"
+                status[] = "Exclusion area $(box.id) set: X [$(round(Int, box.xmin))–$(round(Int, box.xmax))], Y [$(round(Int, box.ymin))–$(round(Int, box.ymax))]"
             end
             updated = render_dashboard_images(state)
             for (name, _) in DASHBOARD_PANELS
@@ -492,11 +542,11 @@ function apply_browser_message!(state::DashboardState, message, status, images)
             state.horizon_days = max(1, round(Int, Float64(get(payload, "sim_years", 2)) * 365))
             state.update_interval = max(1, round(Int, Float64(get(payload, "update_interval", 10))))
             day = advance_to_day!(state, target_day)
-            updated = render_dashboard_images(state)
+            updated = render_dashboard_images(state; sim_status = status_text)
             for (name, _) in DASHBOARD_PANELS
                 images[name][] = updated[name]
             end
-            status[] = "Simulation $(status_text) — day $(day) of $(state.horizon_days) ($(format_sim_date(day)))"
+            status[] = "Simulation $(status_text) — day $(day) of $(state.horizon_days) ($(format_sim_date(day; days_per_year = get(state.config, :days_per_year, 365.0))))"
         end
     end
 end
@@ -558,7 +608,7 @@ function dashboard_app(config::AbstractDict)
     initial_images = render_dashboard_images(state)
 
     return Bonito.App(title = "TethysBio Interactive Dashboard") do session
-        status = Bonito.Observable("Ready — day 0 of $(state.horizon_days) ($(format_sim_date(0)))")
+        status = Bonito.Observable("Ready — day 0 of $(state.horizon_days) ($(format_sim_date(0; days_per_year = get(state.config, :days_per_year, 365.0))))")
         images = Dict(
             name => Bonito.Observable(initial_images[name])
             for (name, _) in DASHBOARD_PANELS

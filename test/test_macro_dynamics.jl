@@ -83,20 +83,20 @@ include("test_fixtures.jl")
         @test sr_empty isa DataFrame
         @test nrow(sr_empty) == 0
 
-        # Simulate clutch record
-        push!(abmproperties(model)[:clutch_recruitment_records], (
+        # Simulate clutch hatch record
+        push!(abmproperties(model)[:clutch_hatch_records], (
             hatch_time = 365.0,
             mother_size = 68.0,
             mother_mass = 120.0,
             egg_count = 50000,
-            recruits_settled = 18,
+            hatchlings = 18,
             density_feedback = 1.2
         ))
         sr_pop = extract_stock_recruitment(model)
         @test nrow(sr_pop) == 1
         @test sr_pop.spawners[1] == 50.0
-        @test sr_pop.recruits[1] == 18
-        @test sr_pop.recruits_per_spawner[1] == 18 / 50.0
+        @test sr_pop.hatchlings[1] == 18
+        @test sr_pop.hatchlings_per_spawner[1] == 18 / 50.0
 
         # 2. Fitting parametric models
         # Synthetic Beverton-Holt test data: R = 2.0 * S / (1 + 0.02 * S)
@@ -466,8 +466,12 @@ include("test_fixtures.jl")
                 mature_female_biomass_kg = Float64.((15 .+ 1.5 .* (1:n)) .* 0.7),
                 total_egg_production = Float64.(1e6 .* (1:n)),
                 annual_egg_production = Float64.(1e6 .* (1:n)),
-                catch_total = (harvest .* N) .* scale,
-                catch_legal = (harvest .* N .* 0.07) .* scale,
+                # `extract_annual_production` records catch at sample k as the
+                # removals up to that sample, so the interval removals appear one
+                # step later than the interval they occurred in.
+                catch_total = vcat(harvest * N[1], (harvest .* N)[1:(n - 1)]) .* scale,
+                catch_legal = vcat(harvest * N[1] * 0.07,
+                                   (harvest .* N .* 0.07)[1:(n - 1)]) .* scale,
                 surplus_production_total = Float64.(zeros(n)),
                 surplus_production_legal = Float64.(zeros(n))
             )

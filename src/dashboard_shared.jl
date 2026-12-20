@@ -103,18 +103,31 @@ const DEFAULT_STAGE_DISTRIBUTION = Float64[
 
 """
     map_stage_distribution_to_cohorts(stg_vals; juvenile_max_stage = 12,
-                                      max_stage_female = 16)
+                                      max_stage_female = 16, max_stage_male = 19,
+                                      male_split_fraction = 0.5)
 
 Partition a biological-stage abundance vector (0-indexed stages `0:(n-1)`) into
-sex-specific adult cohort vectors and the unindividuated juvenile aggregate
-cohort vector.
+the unindividuated aggregate cohort vector and the sex-specific individuated
+cohort vectors.
+
+The input is one abundance per stage, not one per sex, so a shared stage is
+split between the sexes rather than copied into both: stages below
+`juvenile_max_stage` go to the aggregate vector, stages at or below
+`max_stage_female` are divided by `male_split_fraction`, and later stages are
+male only. Abundance at a stage above both ceilings is folded into that sex's
+terminal stage, so the total is conserved.
+
+Element `s + 1` is stage `s`, matching `SimulationParams`. Element 1 (stage 0,
+brooded eggs) is carried for convention only: `initialize_model` seeds cohorts
+from `FIRST_COHORT_STAGE = 1` upward.
 
 # Arguments
 - `stg_vals::AbstractVector{<:Real}`: Abundance counts ordered by biological stage.
 - `juvenile_max_stage::Int`: Stage boundary separating aggregate cohorts from
   individuated agents.
-- `max_stage_female::Int`: Upper biological stage index populated for female
-  individuated cohorts.
+- `max_stage_female::Int`: Terminal biological stage of females.
+- `max_stage_male::Int`: Terminal biological stage of males.
+- `male_split_fraction::Float64`: Male share of a stage present in both sexes.
 
 # Returns
 NamedTuple `(aggregate, male, female)` containing the allocated cohort arrays.
@@ -122,23 +135,38 @@ NamedTuple `(aggregate, male, female)` containing the allocated cohort arrays.
 function map_stage_distribution_to_cohorts(
     stg_vals::AbstractVector{<:Real};
     juvenile_max_stage::Int = 12,
-    max_stage_female::Int = 16
+    max_stage_female::Int = 16,
+    max_stage_male::Int = 19,
+    male_split_fraction::Float64 = 0.5
 )
+    0.0 <= male_split_fraction <= 1.0 || throw(ArgumentError(
+        "male_split_fraction must be within [0, 1], received: $(male_split_fraction)"))
+    juvenile_max_stage >= 1 || throw(ArgumentError(
+        "juvenile_max_stage must be at least 1, received: $(juvenile_max_stage)"))
+    max_stage_male >= max_stage_female || throw(ArgumentError(
+        "max_stage_male ($(max_stage_male)) must not be below max_stage_female " *
+        "($(max_stage_female))"))
+
     n = length(stg_vals)
     male_cohort = zeros(Float64, n)
     female_cohort = zeros(Float64, n)
+    aggregate_cohort = zeros(Float64, min(juvenile_max_stage, n))
 
     for stg in 0:(n - 1)
-        if stg >= juvenile_max_stage
-            male_cohort[stg + 1] = Float64(stg_vals[stg + 1])
-            if stg <= max_stage_female
-                female_cohort[stg + 1] = Float64(stg_vals[stg + 1])
-            end
+        abundance = Float64(stg_vals[stg + 1])
+        if stg < juvenile_max_stage
+            aggregate_cohort[stg + 1] = abundance
+        elseif stg <= max_stage_female
+            male_cohort[stg + 1] = male_split_fraction * abundance
+            female_cohort[stg + 1] = (1.0 - male_split_fraction) * abundance
+        elseif stg <= max_stage_male
+            male_cohort[stg + 1] = abundance
+        else
+            # Past both terminal stages: keep the abundance at the male terminal
+            # stage rather than dropping it.
+            male_cohort[min(max_stage_male + 1, n)] += abundance
         end
     end
-
-    agg_len = min(juvenile_max_stage, n)
-    aggregate_cohort = Float64[Float64(stg_vals[i]) for i in 1:agg_len]
 
     return (
         aggregate = aggregate_cohort,
@@ -257,13 +285,17 @@ function _section_to_dict(section)::Dict{String, Any}
 end
 
 """
-    export_scenario_toml(path::AbstractString, cfg::AbstractDict;
-                         aoi_coords = nothing,
+    export_scenario_toml(path, cfg; aoi_coords = nothing,
                          exclusion_boxes = ExclusionBox[],
                          stage_distribution = nothing)
 
-Serialize an active in-memory simulation scenario into a reproducible TOML file.
-Supports both dictionary sections and typed parameter structs.
+Serialize an active in-memory simulation scenario into a TOML file.
+
+Every parameter section present in `cfg` is written, whether it is a dictionary
+section or a typed parameter struct. `aoi`, `spatial_exclusion` and
+`initial_stage_distribution` are scenario metadata: they record what the
+dashboard was showing, and `load_ibm_configuration` does not read them back.
+The parameter sections themselves are round-trippable.
 """
 function export_scenario_toml(
     path::AbstractString,
@@ -281,8 +313,19 @@ function export_scenario_toml(
         "version" => "1.0"
     )
 
-    # Ingest baseline sections
-    for sec in ["environment", "simulation", "fishery", "toggles", "organism", "species"]
+    # Look a key up under its symbol and its string spelling: the two callers
+    # that matter pass `Dict{Symbol,Any}` and `NamedTuple` respectively.
+    function get_any(d, key::Symbol, default)
+        haskey(d, key) && return d[key]
+        string_key = string(key)
+        haskey(d, string_key) && return d[string_key]
+        return default
+    end
+
+    # Ingest every parameter section. The list is the eleven structs of
+    # `IBMParameters`; a section that is absent is simply not written.
+    for sec in ("toggles", "simulation", "environment", "organism", "species",
+                "phenology", "mortality", "fishery", "output", "leslie", "criteria")
         if haskey(cfg, sec)
             out[sec] = _section_to_dict(cfg[sec])
         elseif haskey(cfg, Symbol(sec))
@@ -292,8 +335,8 @@ function export_scenario_toml(
 
     if aoi_coords !== nothing
         out["aoi"] = Dict{String, Any}(
-            "lon" => Float64(get(aoi_coords, :lon, -63.5)),
-            "lat" => Float64(get(aoi_coords, :lat, 44.5))
+            "lon" => Float64(get_any(aoi_coords, :lon, -59.0)),
+            "lat" => Float64(get_any(aoi_coords, :lat, 45.0))
         )
     end
 

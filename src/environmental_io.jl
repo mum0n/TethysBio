@@ -23,17 +23,10 @@ struct ZarrHydroDataset
 end
 
 """
-    load_environmental_dataset(path::AbstractString; backend = nothing)
+    _zarr_array(store, names...)
 
-Load an environmental dataset from package-local storage.
-Supports Parquet (.parquet), JLD2 (.jld2), and directory stores.
-
-# Arguments
-- `path::AbstractString`: Path to the local dataset.
-- `backend`: Optional format specifier.
-
-# Returns
-NamedTuple or DataFrame containing coordinate axes and variable matrices.
+First array in `store` matching any of `names`, by exact name or case-insensitive
+alias; `nothing` when none matches.
 """
 function _zarr_array(store, names...)
     arrays = store.arrays
@@ -66,7 +59,7 @@ function _load_zarr_dataset(clean_path::String)
 
     # Hydrography store: has a 4D temperature variable
     temp_name = nothing
-    for cand in ("thetao", "t_an", "temperature", "temp", "t", "s_an")
+    for cand in ("thetao", "t_an", "temperature", "temp", "t")
         if haskey(g.arrays, cand)
             temp_name = cand
             break
@@ -134,6 +127,20 @@ function _load_zarr_dataset(clean_path::String)
     return DataFrame(longitude = rows_lon, latitude = rows_lat, elevation = rows_elev)
 end
 
+"""
+    load_environmental_dataset(path::AbstractString; backend = nothing)
+
+Load an environmental dataset from package-local storage.
+Supports Parquet (`.parquet`), Zarr directory stores, and nested directories
+holding either. Legacy `.jld2` files are rejected with an explicit error.
+
+# Arguments
+- `path::AbstractString`: Path to the local dataset.
+- `backend`: Optional format specifier.
+
+# Returns
+NamedTuple or DataFrame containing coordinate axes and variable matrices.
+"""
 function load_environmental_dataset(path::AbstractString; backend = nothing)
     clean_path = String(path)
     if endswith(clean_path, ".parquet")
@@ -403,7 +410,17 @@ end
 """
     fetch_local_hydrography!(env_params, output_dir; force = false, verbose = true)
 
-Ensure hydrography data is present in the package-local data directory.
+Ensure the hydrography products this configuration needs are present in the
+package-local store, fetching them through `TethysClimateData.fetch_woa23`.
+
+When `temperature_month == 0` the run uses the full seasonal cycle, so all
+twelve monthly products are fetched; a single configured month fetches only
+that month. Returns the local path of the first needed month, or `nothing` if
+the configured month is outside the calendar.
+
+The previous implementation returned a path to an `analytical_hydrography`
+directory it never created, so a caller recorded hydrography as assimilated
+while the reader found nothing.
 """
 function fetch_local_hydrography!(
     env_params::EnvironmentParams,
@@ -411,9 +428,29 @@ function fetch_local_hydrography!(
     force::Bool = false,
     verbose::Bool = true
 )
-    target = local_hydrography_path(env_params, output_dir)
-    if !force && target !== nothing
-        return target
+    if !force
+        target = local_hydrography_path(env_params, output_dir)
+        if target !== nothing
+            return target
+        end
     end
-    return joinpath(output_dir, "analytical_hydrography")
+
+    months = env_params.temperature_month == 0 ?
+             collect(1:12) : [Int(env_params.temperature_month)]
+    (isempty(months) || any(m -> m < 1 || m > 12, months)) && return nothing
+
+    lon_range = (Float64(env_params.domain_lon[1]), Float64(env_params.domain_lon[2]))
+    lat_range = (Float64(env_params.domain_lat[1]), Float64(env_params.domain_lat[2]))
+    for month in months
+        TethysClimateData.fetch_woa23(
+            lon_range = lon_range,
+            lat_range = lat_range,
+            month = month,
+            output_dir = output_dir,
+            verbose = verbose,
+            force = force
+        )
+    end
+
+    return local_hydrography_path(env_params, output_dir)
 end

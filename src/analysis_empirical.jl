@@ -71,8 +71,9 @@ end
 """
     derive_stage_proportions_kde(sizes, sexes=nothing; stages=build_stages())
 
-Derive the proportion and count of individuals in each discrete stage
-from continuous size observations using empirical growth-stage intervals.
+Derive the proportion and count of individuals in each discrete stage from
+continuous size observations. Sizes are assigned to stages by interval
+membership (not by kernel density estimation, despite the name).
 """
 function derive_stage_proportions_kde(
     sizes::AbstractVector{<:Real},
@@ -214,7 +215,6 @@ function _fit_irls_logistic(
     ridge = 1e-4
     tolerance = 1e-5
     damping = 0.5
-    min_slope = 0.5
     for _ in 1:max_iterations
         eta = X * theta
         mu = _logistic_safe.(eta)
@@ -341,14 +341,14 @@ function fit_empirical_biology_model(
     r2_scores = Dict{Symbol, Float64}()
 
     # Minimum records in a stratum before its regression is trusted, and the R²
-    # reported when it is not fitted at all. These are diagnostics, not estimates,
-    # so they are stated once here rather than at each use.
+    # reported when it is not fitted at all. A stratum with no fit has no R², so it
+    # is recorded as NaN rather than a plausible-looking number.
     min_stratum_records = 5
     min_maturity_records = 10
     min_stage_records = 3
-    mass_fallback_r2 = 0.95
-    maturity_fallback_r2 = 0.85
-    fecundity_fallback_r2 = 0.80
+    mass_fallback_r2 = NaN
+    maturity_fallback_r2 = NaN
+    fecundity_fallback_r2 = NaN
 
     # The stage table and the size lower bounds are read through a behaviour built
     # from `params`, so a stage missing from the data is filled in from the same
@@ -618,9 +618,18 @@ function estimate_demographics(
         fecundity_val = max(0.0, round(10.0^log10_fec * senescence))
     end
 
+    # Nearest stage modal, restricted to stages that can hold this sex: the
+    # modal table is keyed by stage only, so without the filter a 95 mm male
+    # could be assigned a female stage.
+    sex_stages = Set(
+        st.stage for st in build_stages(SpeciesBehaviorImpl(params))
+        if st.sex === undifferentiated || st.sex === (is_fem ? female : male)
+    )
+    isempty(sex_stages) && (sex_stages = Set(keys(model.stage_modals)))
     best_stage = 4
     min_dist = Inf
     for (stg, (m, _)) in model.stage_modals
+        stg in sex_stages || continue
         d = abs(size - m)
         if d < min_dist
             min_dist = d

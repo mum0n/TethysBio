@@ -465,6 +465,9 @@ threshold with no biological meaning.
 There is no stage that sits *exactly* at 50%: the L50 falls between two stages,
 so this returns the first stage at or above the threshold, and the fraction it
 actually corresponds to is reported by the caller.
+
+This is an advisory diagnostic. The model's recruitment index is the configured
+`SpeciesParams.recruitment_stage`, which may sit at a different stage.
 """
 function stage_at_maturity_fraction(params::SpeciesParams, fraction::Real = 0.5;
     sex::Symbol = :female)
@@ -655,17 +658,24 @@ function fit_population_dynamics(source; lag::Int = 1)
         error("Insufficient time steps in annual production table (nrow < 2).")
     end
 
+    # `extract_annual_production` records catch at sample k as all removals up to
+    # that sample, so the removals *between* samples k and k+1 appear at k+1. The
+    # production identity `N_{k+1} - N_k + C` needs the catch of the interval,
+    # hence the one-step shift. The final entry is not used by either fit.
+    interval_catch(c::AbstractVector) =
+        length(c) < 2 ? collect(c) : vcat(collect(c[2:end]), c[end])
+
     # 1. Whole population fits
     schaefer_tot = fit_schaefer(
         ann_df.sample_index,
         ann_df.total_numbers,
-        ann_df.catch_total;
+        interval_catch(ann_df.catch_total);
         label = "Whole Population"
     )
     dd_tot = fit_delay_difference(
         ann_df.sample_index,
         ann_df.total_numbers,
-        ann_df.catch_total;
+        interval_catch(ann_df.catch_total);
         lag = lag,
         label = "Whole Population"
     )
@@ -691,13 +701,13 @@ function fit_population_dynamics(source; lag::Int = 1)
     schaefer_fish = fit_schaefer(
         ann_df.sample_index,
         fish_series,
-        ann_df.catch_legal;
+        interval_catch(ann_df.catch_legal);
         label = fish_label
     )
     dd_fish = fit_delay_difference(
         ann_df.sample_index,
         fish_series,
-        ann_df.catch_legal;
+        interval_catch(ann_df.catch_legal);
         lag = lag,
         label = fish_label
     )
@@ -755,8 +765,10 @@ function summarize_population_dynamics(macro_fits)
         println(buf, "      Root Mean Squared Error (RMSE) : ", round(dd.rmse, digits = 2))
         println(buf, "      AIC Score                      : ", round(dd.aic, digits = 2))
 
-        pref = (sch.aic <= dd.aic) ? "SCHAEFER LOGISTIC" : "DELAY-DIFFERENCE"
-        println(buf, "      --> Preferred Model by AIC     : ", pref)
+        # No cross-model preference is stated: the two AICs are computed on
+        # different sample windows (the delay-difference fit starts after the
+        # recruitment lag), so ranking them against each other would be invalid.
+        println(buf, "      AIC is within-model only; the two fits are not comparable.")
         println(buf, "-"^75)
     end
     println(buf, "="^75)

@@ -121,9 +121,14 @@ function main()
     ]
     agent_df, model_df = run_simulation(model, days; adata = adata, mdata = mdata)
 
-    annual_df = extract_annual_production(agent_df, model_df)
+    annual_df = extract_annual_production(
+        agent_df, model_df; recruitment_stage = params.species.recruitment_stage
+    )
     if nrow(annual_df) > 0
-        save_simulation_results("simulation_results", agent_df, model_df)
+        save_simulation_results(
+            "simulation_results", agent_df, model_df;
+            recruitment_stage = params.species.recruitment_stage
+        )
     end
 
     sim_days = float(days)
@@ -169,7 +174,8 @@ function main()
     if nrow(annual_df) >= 3
         macro_fits = fit_population_dynamics(annual_df; lag = 1)
         stage_mat, catch_mat, yrs = extract_annual_stage_matrix(annual_df)
-        leslie_fit = fit_generalized_leslie_model(stage_mat, catch_mat; years = yrs)
+        leslie_fit = fit_generalized_leslie_model(stage_mat, catch_mat; years = yrs,
+                                                  leslie_params = params.leslie)
         comparison = compare_macro_models(annual_df, leslie_fit; lag = 1)
         save_figure(
             "research_macro_model_comparison.png",

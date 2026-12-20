@@ -69,7 +69,11 @@ function aoi_coords_widget(;
 )
     lon_s = @sprintf("%.2f", default_lon)
     lat_s = @sprintf("%.2f", default_lat)
+    lon_abs_s = @sprintf("%.2f", abs(default_lon))
+    lat_abs_s = @sprintf("%.2f", abs(default_lat))
     span_s = @sprintf("%.0f", default_span_km)
+    lon_hemi = default_lon >= 0.0 ? "E" : "W"
+    lat_hemi = default_lat >= 0.0 ? "N" : "S"
     return """
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; width: 100%; margin: 0 0 12px 0; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); box-sizing: border-box;">
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -77,7 +81,7 @@ function aoi_coords_widget(;
       Scotian Shelf & Gulf Domain Coordinate Selection (Area of Interest)
     </span>
     <span id="coord_display" style="font-size: 12px; font-family: monospace; color: #0f172a; background: #e2e8f0; padding: 2px 6px; border-radius: 4px; font-weight: 600;">
-      Selected: $(lat_s)°N, $(lon_s)°W
+      Selected: $(lat_abs_s)°$(lat_hemi), $(lon_abs_s)°$(lon_hemi)
     </span>
   </div>
 
@@ -119,26 +123,33 @@ function aoi_coords_widget(;
 const container = document.currentScript.parentElement;
 const s_lon = container.querySelector('#slider_lon');
 const s_lat = container.querySelector('#slider_lat');
-const l_lon = container.querySelector('#lon_label');
-const l_lat = container.querySelector('#lat_label');
 const c_disp = container.querySelector('#coord_display');
 const mapDiv = container.querySelector('#aoi_map');
 
-let currentVal = {
-  lon: $(lon_s),
-  lat: $(lat_s),
-  span_km: 50.0,
-  min_lon: $(lon_s) - 0.25,
-  max_lon: $(lon_s) + 0.25,
-  min_lat: $(lat_s) - 0.25,
-  max_lat: $(lat_s) + 0.25,
-  bounds: {
-    min_lon: $(lon_s) - 0.25,
-    max_lon: $(lon_s) + 0.25,
-    min_lat: $(lat_s) - 0.25,
-    max_lat: $(lat_s) + 0.25
-  }
-};
+// The span is fixed by the widget's configuration, and the bounding box is
+// derived from it. The previous literal +/-0.25 degrees ignored the span and
+// described a different area on each axis.
+let currentSpanKm = $(span_s);
+
+function aoiValue(lon, lat, spanKm) {
+  const halfM = spanKm * 1000.0 / 2.0;
+  const dlat = halfM / 111139.0;
+  const dlon = halfM / Math.max(1000.0, 111139.0 * Math.cos(lat * Math.PI / 180.0));
+  const bounds = {
+    min_lon: lon - dlon,
+    max_lon: lon + dlon,
+    min_lat: lat - dlat,
+    max_lat: lat + dlat
+  };
+  return {
+    lon: lon, lat: lat, span_km: spanKm,
+    min_lon: bounds.min_lon, max_lon: bounds.max_lon,
+    min_lat: bounds.min_lat, max_lat: bounds.max_lat,
+    bounds: bounds
+  };
+}
+
+let currentVal = aoiValue($(lon_s), $(lat_s), currentSpanKm);
 container.value = currentVal;
 if ($(standalone) && window.parent !== window) {
   window.parent.postMessage({ type: 'aoi', value: currentVal }, '*');
@@ -148,27 +159,13 @@ function updateCoordinates(lon, lat, dispatch = true, updateMarker = true) {
   lon = Math.min(-56.5, Math.max(-66.5, Math.round(lon * 100) / 100));
   lat = Math.min(48.5, Math.max(42.0, Math.round(lat * 100) / 100));
 
-  currentVal = {
-    lon: lon,
-    lat: lat,
-    span_km: 50.0,
-    min_lon: lon - 0.25,
-    max_lon: lon + 0.25,
-    min_lat: lat - 0.25,
-    max_lat: lat + 0.25,
-    bounds: {
-      min_lon: lon - 0.25,
-      max_lon: lon + 0.25,
-      min_lat: lat - 0.25,
-      max_lat: lat + 0.25
-    }
-  };
+  currentVal = aoiValue(lon, lat, currentSpanKm);
 
   s_lon.value = lon;
   s_lat.value = lat;
-  if (l_lon) l_lon.innerText = lon.toFixed(2) + "°";
-  if (l_lat) l_lat.innerText = lat.toFixed(2) + "°";
-  c_disp.innerText = `Selected: \${lat.toFixed(2)}°N, \${lon.toFixed(2)}°W`;
+  const lonHemi = lon >= 0 ? "E" : "W";
+  const latHemi = lat >= 0 ? "N" : "S";
+  c_disp.innerText = `Selected: \${Math.abs(lat).toFixed(2)}°\${latHemi}, \${Math.abs(lon).toFixed(2)}°\${lonHemi}`;
 
   if (updateMarker && window.aoi_marker) {
     window.aoi_marker.setLatLng([lat, lon]);
@@ -341,7 +338,7 @@ function setupLeafletMap() {
 }
 
 initMap();
-updateCoordinates($(lon_s), $(lat_s), $(span_s), false, false);
+updateCoordinates($(lon_s), $(lat_s), false, false);
 })();
 </script>
 </div>
@@ -410,6 +407,9 @@ function estimate_aoi_bathymetry(
     c_idx = findfirst(p -> ispath(p), candidate_paths)
 
     depth_mat = zeros(Float64, nx, ny)
+    # One depth convention everywhere: elevation is positive on land and negative
+    # in water, so depth is `max(0, -elevation)`. The fallback branches used
+    # `abs(elevation)`, which turned +25 m of land into 25 m of water.
     if c_idx !== nothing
         try
             candidate_file = candidate_paths[c_idx]
@@ -419,16 +419,21 @@ function estimate_aoi_bathymetry(
             bathy_itp = environmental_bathymetry_interpolator(ds_bathy)
             for j in 1:ny, i in 1:nx
                 val = bathy_itp(lon_pts[i], lat_pts[j])
-                depth_mat[i, j] = !isfinite(val) ? abs(scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j])) : max(0.0, -val)
+                depth_mat[i, j] = isfinite(val) ? max(0.0, -val) :
+                    max(0.0, -scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j]))
             end
-        catch
+        catch err
+            @warn "AOI bathymetry could not be read; using the regional shelf approximation." exception =
+                err maxlog = 1
             for j in 1:ny, i in 1:nx
-                depth_mat[i, j] = abs(scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j]))
+                depth_mat[i, j] = max(
+                    0.0, -scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j]))
             end
         end
     else
         for j in 1:ny, i in 1:nx
-            depth_mat[i, j] = abs(scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j]))
+            depth_mat[i, j] = max(
+                0.0, -scotian_shelf_regional_elevation(lon_pts[i], lat_pts[j]))
         end
     end
 
@@ -460,7 +465,9 @@ function parameter_steering_sliders_widget(;
     default_value(key, fallback) = get(defaults, key, fallback)
     unit_meters_default = Float64(default_value(:unit_meters, 1.0))
     raw_grid = default_value(:grid, default_value(:grid_res, default_value(:grid_nx, 1000)))
-    grid_default = raw_grid isa Tuple ? raw_grid[1] : round(Int, raw_grid)
+    grid_default_x = raw_grid isa Tuple ? round(Int, raw_grid[1]) : round(Int, raw_grid)
+    raw_grid_y = default_value(:grid_ny, raw_grid isa Tuple ? raw_grid[2] : grid_default_x)
+    grid_default_y = round(Int, raw_grid_y)
     temp_offset_default = clamp(Float64(default_value(:temp_offset, 0.0)), -5.0, 5.0)
     temp_multiplier_default = clamp(Float64(default_value(:temp_multiplier, 1.0)), 0.0, 3.0)
     habitat_offset_default = clamp(Float64(default_value(:habitat_offset, 0.0)), -1.0, 1.0)
@@ -485,7 +492,11 @@ function parameter_steering_sliders_widget(;
         :cannibalism => Bool(default_value(:use_cannibalism, false)),
         :senescence => Bool(default_value(:use_senescence, true)),
         :movement => Bool(default_value(:use_movement, true)),
-        :reproduction => Bool(default_value(:use_reproduction, true))
+        :reproduction => Bool(default_value(:use_reproduction, true)),
+        :degree_days => Bool(default_value(:use_degree_days, true)),
+        :molting => Bool(default_value(:use_molting, true)),
+        :spermatheca => Bool(default_value(:use_spermatheca, true)),
+        :directed_movement => Bool(default_value(:use_directed_movement, true))
     )
     return """
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -498,9 +509,14 @@ function parameter_steering_sliders_widget(;
         Grid & Spatial Habitat
       </div>
 
-      <div title="Number of grid cells along each axis of the spatial simulation domain." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
-        <span style="font-size: 11px; color: #334155;">Grid Resolution (cells):</span>
-        <input type="number" id="ctrl_grid" min="20" max="2000" step="10" value="$(grid_default)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      <div title="Number of grid cells along the X axis of the spatial simulation domain." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Grid X (cells):</span>
+        <input type="number" id="ctrl_grid" min="20" max="2000" step="10" value="$(grid_default_x)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
+      </div>
+
+      <div title="Number of grid cells along the Y axis of the spatial simulation domain." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
+        <span style="font-size: 11px; color: #334155;">Grid Y (cells):</span>
+        <input type="number" id="ctrl_grid_y" min="20" max="2000" step="10" value="$(grid_default_y)" style="width: 75px; padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; font-size: 11px; text-align: right;">
       </div>
 
       <div title="Physical width of each grid cell in meters; scales movement step size and domain area." style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; cursor: help;">
@@ -655,6 +671,22 @@ function parameter_steering_sliders_widget(;
             <input type="checkbox" id="tog_reproduction" $(toggle_defaults[:reproduction] ? "checked" : "")>
             <span>Reproduction</span>
           </label>
+          <label title="Require accumulated physiological degree-days before a cohort or individual can molt." style="display: flex; align-items: center; gap: 6px; cursor: help;">
+            <input type="checkbox" id="tog_degree_days" $(toggle_defaults[:degree_days] ? "checked" : "")>
+            <span>Degree-Days</span>
+          </label>
+          <label title="Enable ecdysis and post-growth morphometric expansion." style="display: flex; align-items: center; gap: 6px; cursor: help;">
+            <input type="checkbox" id="tog_molting" $(toggle_defaults[:molting] ? "checked" : "")>
+            <span>Molting</span>
+          </label>
+          <label title="Enable multi-clutch spermathecal storage." style="display: flex; align-items: center; gap: 6px; cursor: help;">
+            <input type="checkbox" id="tog_spermatheca" $(toggle_defaults[:spermatheca] ? "checked" : "")>
+            <span>Spermatheca</span>
+          </label>
+          <label title="Bias movement by habitat suitability (off = uniform aquatic random walk)." style="display: flex; align-items: center; gap: 6px; cursor: help;">
+            <input type="checkbox" id="tog_directed_movement" $(toggle_defaults[:directed_movement] ? "checked" : "")>
+            <span>Directed Movement</span>
+          </label>
         </div>
       </div>
     </div>
@@ -665,6 +697,7 @@ function parameter_steering_sliders_widget(;
 const container = document.currentScript.parentElement;
 
 const c_grid = container.querySelector('#ctrl_grid');
+const c_grid_y = container.querySelector('#ctrl_grid_y');
 const c_unit_meters = container.querySelector('#ctrl_unit_meters');
 const c_toffset = container.querySelector('#ctrl_temp_offset');
 const c_tmult = container.querySelector('#ctrl_temp_mult');
@@ -691,6 +724,10 @@ const t_cannibalism = container.querySelector('#tog_cannibalism');
 const t_senescence = container.querySelector('#tog_senescence');
 const t_movement = container.querySelector('#tog_movement');
 const t_reproduction = container.querySelector('#tog_reproduction');
+const t_degree_days = container.querySelector('#tog_degree_days');
+const t_molting = container.querySelector('#tog_molting');
+const t_spermatheca = container.querySelector('#tog_spermatheca');
+const t_directed_movement = container.querySelector('#tog_directed_movement');
 
 if (!window._TethysBio_state) {
   window._TethysBio_state = {
@@ -722,7 +759,8 @@ function getSlidersState() {
     tick: ++s.tick,
     update_interval: s.update_interval || $(default_interval),
     sim_years: s.sim_years || $(default_years),
-    grid_res: parseInt(c_grid.value),
+    grid_nx: parseInt(c_grid.value),
+    grid_ny: parseInt(c_grid_y ? c_grid_y.value : c_grid.value),
     unit_meters: parseFloat(c_unit_meters ? c_unit_meters.value : 1.0),
     temp_offset: toff,
     temp_multiplier: tmult,
@@ -737,7 +775,7 @@ function getSlidersState() {
     temp_pref_max: parseFloat(c_temp_pref_max ? c_temp_pref_max.value : 10.0),
     depth_opt: parseFloat(c_depth_opt ? c_depth_opt.value : 200.0),
     depth_sigma: parseFloat(c_depth_sigma ? c_depth_sigma.value : 100.0),
-    max_move_m_per_year: parseFloat(c_max_move ? c_max_move.value : 365.0),
+    max_move_m_per_year: parseFloat(c_max_move ? c_max_move.value : 7300.0),
     fishing_season_start: parseFloat(c_fstart.value),
     fishing_season_end: parseFloat(c_fend.value),
     fishing_rate: parseFloat(c_frate.value),
@@ -747,7 +785,11 @@ function getSlidersState() {
     use_cannibalism: t_cannibalism.checked,
     use_senescence: t_senescence.checked,
     use_movement: t_movement.checked,
-    use_reproduction: t_reproduction.checked
+    use_reproduction: t_reproduction.checked,
+    use_degree_days: t_degree_days.checked,
+    use_molting: t_molting.checked,
+    use_spermatheca: t_spermatheca.checked,
+    use_directed_movement: t_directed_movement.checked
   };
 }
 
@@ -763,13 +805,13 @@ function updateSliders() {
   }
 }
 
-[c_grid, c_unit_meters, c_toffset, c_tmult, c_hab_offset, c_hab_mult, c_food_avail, c_k_density, c_crowding_box, c_temp_pref_min, c_temp_pref_opt, c_temp_pref_max, c_depth_opt, c_depth_sigma, c_max_move, c_fstart, c_fend, c_frate, c_lsize].forEach(el => {
+[c_grid, c_grid_y, c_unit_meters, c_toffset, c_tmult, c_hab_offset, c_hab_mult, c_food_avail, c_k_density, c_crowding_box, c_temp_pref_min, c_temp_pref_opt, c_temp_pref_max, c_depth_opt, c_depth_sigma, c_max_move, c_fstart, c_fend, c_frate, c_lsize].forEach(el => {
   if (el) {
     el.addEventListener('input', updateSliders);
     el.addEventListener('change', updateSliders);
   }
 });
-[c_layer, t_energetics, t_thermal, t_cannibalism, t_senescence, t_movement, t_reproduction].forEach(el => {
+[c_layer, t_energetics, t_thermal, t_cannibalism, t_senescence, t_movement, t_reproduction, t_degree_days, t_molting, t_spermatheca, t_directed_movement].forEach(el => {
   el.addEventListener('change', updateSliders);
 });
 
@@ -786,6 +828,9 @@ end
 Construct the standalone HTML and embedded JavaScript string for the transport controls
 (Start, Step, Pause, Stop/Reset, Rewind, Update Interval, and Duration in Years).
 Positioned below Model Initialization to steer the simulation execution loop.
+
+The standalone web dashboard renders its own inline transport controls; this widget
+is provided for embedding in external pages.
 """
 function simulation_transport_widget(;
     default_interval::Int = 10,
@@ -1016,6 +1061,9 @@ end
 
 Backward-compatible combined steering control panel combining execution bar
 and parameter sliders. Defaults to 10 days step and 30 years duration.
+
+The standalone web dashboard renders its own inline controls; this widget is
+provided for embedding in external pages.
 """
 function steering_controls_widget(; default_interval::Int = 10, default_years::Int = 30)
     return """

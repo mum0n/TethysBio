@@ -1,11 +1,8 @@
-# To run the web-version: 
-
-https://mum0n.github.io/agentsnowcrab/
-
-(note this is not identical to TethysBio, some features had to be simplified for it to run on the web)
-
-
 # Individual and Agent Based Models (TethysBio)
+
+A browser build of the related snow crab model is available at
+<https://mum0n.github.io/agentsnowcrab/>; it is not identical to TethysBio, as
+some features were simplified to run in the browser.
 
 The `TethysBio` framework implements a species-parameterized individual- and cohort-based simulation engine in Julia utilizing [`Agents.jl`](https://juliadynamics.github.io/Agents.jl/stable/). Biological processes, including growth allometry, maturation schedules, ecdysial phenology, and reproductive cycles, are decoupled from the generic simulation engine through the `SpeciesBehavior` dynamic dispatch interface. The reference implementation is calibrated for snow crab (*Chionoecetes opilio*) via `configs/snowcrab.toml`.
 
@@ -56,6 +53,7 @@ TethysBio/
 │   ├── simulation.jl                   # ModelProperties, grid/cohort initialization, run_simulation
 │   ├── simulation_step.jl              # C^0 bilinear B×B crowding, habitat taxis, agent_step!, model_step!
 │   ├── cli.jl                          # CLI argument parsing, configuration layers, reporting
+│   ├── project_paths.jl                # project-root and data-directory resolution
 │   ├── environmental_io.jl             # local bathymetry, hydrography, and coastline loaders
 │   ├── assimilation.jl                 # project-local environmental store ingestion and read-back
 │   ├── hsi.jl                          # habitat suitability index cubes and bioenergetic scope
@@ -74,6 +72,7 @@ TethysBio/
     ├── runtests.jl                     # test suite dispatcher across modular segments
     ├── test_allometry_biology.jl       # growth, maturity, fecundity, and mortality validation
     ├── test_config_parameters.jl       # configuration parsing, serialization, and TOML parity checks
+    ├── test_exclusion.jl               # spatial exclusion-zone geometry (not included by runtests)
     ├── test_fixtures.jl                # shared synthetic test fixtures
     ├── test_habitat_environment.jl     # spatial grids and environmental store integration
     ├── test_html_dashboard.jl          # web dashboard configuration, widgets, and MPA state tests
@@ -108,7 +107,7 @@ End-to-end timing of the shipped snow crab configuration measured $32.6\text{ ms
 ### Key Optimizations
 
 - **Developmental-quantum cohort merging**: `AggregateGroup` cohorts sharing `(stage, cell_x, cell_y, dd_bin)` in $25^\circ\text{C}\cdot\text{d}$ bins are merged with abundance-weighted state variables, eliminating geometric group fragmentation (reducing a 500-day run from 1,135 groups to 12 groups and cohort stepping from $143\text{ ms/day}$ to $0.3\text{ ms/day}$).
-- **In-place environmental updates**: Temperature noise uses in-place `randn!` (eliminating $7.6\text{ MB/day}$ of matrix allocations on a $1000 \times 1000$ grid; $9.0\text{ ms/day} \rightarrow 2.3\text{ ms/day}$), and food renewal uses exact exponential relaxation $F \leftarrow \max(0, F_{\max} + (F - F_{\max})e^{-r\Delta t})$.
+- **Allocation-free environmental updates**: The temperature field is now a deterministic seasonal fill, so it allocates nothing; an earlier in-place `randn!` draw was removed together with the stochastic noise. Food renewal uses exact exponential relaxation $F \leftarrow \max(0, F_{\max} + (F - F_{\max})e^{-r\Delta t})$.
 - **Per-step hoisting and caching**: Global density multipliers, `model.params` lookups, cell temperatures, calendar day of year, fishery season flags, and legal-size thresholds are computed once per step; `IBMParameters` property lookup uses a single dictionary dispatch; cannibalism density queries are gated on `use_cannibalism`.
 - **Reproducible scheduling**: `initialize_model` defaults to `Agents.Schedulers.Randomly()`, deriving agent activation order from the model RNG so identical seeds produce identical demographic trajectories.
 
@@ -142,7 +141,7 @@ julia --project=. scripts/organism_ibm.jl [OPTIONS]
 | `--save=<bool>` | Bool | `true` | Write annual Zstd-compressed Parquet indicators under `data/results/`. |
 | `--save_path=<path>` | String | `simulation_results` | Project-local results collection path under `data/results/`. |
 | `--output_dir=<path>` | String | `outputs` | Project-local destination for figures and animations. |
-| `--plot=<bool>`, `--animate=<bool>`, `--gui=<bool>` | Bool | `false` | Export diagnostic figures, record `.mp4` animation, or launch desktop GUI. |
+| `--plot=<bool>`, `--animate=<bool>`, `--html=<bool>` | Bool | `false` | Export diagnostic figures, record `.mp4` animation, or launch the web dashboard. `--gui` is a deprecated alias for `--html` (the GLMakie desktop GUI was removed). |
 
 Any declared TOML key is settable directly (for example, `--maturity_l50_male=88.0`, `--use_energetics=false`, or `--intermolt_days_schedule=60,75,90`).
 
@@ -185,7 +184,7 @@ Core exported groups:
 - **Simulation**: `default_ibm_configuration`, `load_ibm_configuration`, `save_ibm_configuration`, `initialize_model`, `agent_step!`, `model_step!`, `run_simulation`, `default_agent_observations`, `summarize_population`.
 - **Species and physiology**: `SpeciesBehavior`, `SpeciesBehaviorImpl`, `default_species_behavior`, `stage_size_lower_bound`, `get_stage_size`, `growth_increment`, `predict_postgrowth_size`, `maturity`, `fecundity`, `selectivity`, `calculate_mass`, `build_stages`, `arrhenius_rate`, `arrhenius_degree_day_increment`, `calculate_energy_change`, `molt_probability`, `perform_molt!`, `calculate_mortality_probability`, `shell_condition`, `step_aggregate_groups!`, `organism_disperse!`.
 - **Analysis and persistence**: `fit_empirical_biology_model`, `sample_organism_traits`, `extract_stock_recruitment`, `fit_stock_recruitment`, `extract_annual_production`, `save_simulation_results`, `load_simulation_results`, `fit_schaefer`, `fit_delay_difference`, `fit_population_dynamics`, `mohn_rho`, `retrospective_analysis`, `extract_annual_stage_matrix`, `fit_generalized_leslie_model`, `compare_macro_models`, `evaluate_population_criteria`.
-- **Visualization and dashboards**: `plot_simulation_dashboard`, `plot_population_timeseries`, `plot_maturity_ogives`, `plot_stock_recruitment`, `plot_population_dynamics_fits`, `plot_macro_model_comparison`, `plot_retrospective_analysis`, `plot_stage_specific_dynamics`, `export_all_plots`, `animate_organism_simulation`, `launch_organism_gui` (GLMakie 4-tab desktop GUI), and `WebDashboard.launch_web_dashboard` (Bonito 4-tab browser dashboard synchronized via `DashboardShared`).
+- **Visualization and dashboards**: `plot_simulation_dashboard`, `plot_population_timeseries`, `plot_maturity_ogives`, `plot_stock_recruitment`, `plot_population_dynamics_fits`, `plot_macro_model_comparison`, `plot_retrospective_analysis`, `plot_stage_specific_dynamics`, `export_all_plots`, `animate_organism_simulation`, and `WebDashboard.launch_web_dashboard` (Bonito 4-tab browser dashboard synchronized via `DashboardShared`).
 
 ## Test Suite
 

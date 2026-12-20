@@ -23,10 +23,10 @@ temperature \$T\$, dissolved oxygen \$[\\mathrm{O}_2]\$, and pH:
 ```math
 \\mu = \\mu_{\\max}(T) \\cdot \\frac{[\\mathrm{O}_2]}{K_{O2} + [\\mathrm{O}_2]} \\cdot f(\\mathrm{pH})
 ```
-where thermal performance follows a symmetric Gaussian curve centered at `t_opt`
-with a cold floor below `-1.5 °C` and hard cutoff at `t_max`, oxygen follows
-Michaelis-Menten saturation kinetics, and pH modulates physiological acid-base
-balance.
+where thermal performance follows a symmetric Gaussian curve centred at `t_opt`
+with a fixed width of 2.5 °C, floored at a minimum scope of 0.05, and a hard
+cutoff at `t_max`; oxygen follows Michaelis-Menten saturation kinetics, and pH
+modulates physiological acid-base balance.
 """
 function evaluate_bioenergetic_scope(
     temp::Real,
@@ -41,13 +41,12 @@ function evaluate_bioenergetic_scope(
     o2 = max(0.0, Float64(dissolved_o2))
     val_ph = Float64(ph)
 
-    mu_t = if T >= t_max
-        0.0
-    elseif T < -1.5
-        0.05
-    else
-        exp(-0.5 * ((T - t_opt) / 2.5)^2)
-    end
+    # Thermal performance: symmetric Gaussian centred at `t_opt`, with a
+    # minimum scope of 0.05 in cold water and a hard zero at `t_max`. The floor
+    # is a `max`, not a branch: the previous `T < -1.5 ? 0.05` dropped from
+    # ~0.20 (the Gaussian at -1.5 °C) to 0.05 in one step.
+    gaussian_t = exp(-0.5 * ((T - t_opt) / 2.5)^2)
+    mu_t = (T >= t_max) ? 0.0 : max(0.05, gaussian_t)
 
     mu_o2 = o2 / (k_o2 + o2)
     mu_ph = 1.0 / (1.0 + exp(-8.0 * (val_ph - (ph_ref - 0.4))))

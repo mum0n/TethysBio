@@ -268,6 +268,14 @@ function shell_age(
     return elapsed_days / params.simulation.days_per_year
 end
 
+"""
+    shell_age(org::Organism, params::IBMParameters = IBMParameters()) -> Float64
+
+Time-free shell age for callers that have no simulation clock. Seeded organisms
+carry a negative last-molt time (`-age_days`), so their age is recoverable; after
+any molt at a non-negative time this method returns `0`, which is only correct at
+`t = 0`. Prefer the three-argument method whenever `current_time` is available.
+"""
 function shell_age(org::Organism, params::IBMParameters = IBMParameters())
     elapsed_days = org.last_growth_event_time <= 0.0 ? -org.last_growth_event_time : 0.0
     return elapsed_days / params.simulation.days_per_year
@@ -409,11 +417,13 @@ function sample_population(
     last_cohort = params.organism.juvenile_max_stage - 1
     if year == -1
         degdays = rand(rng, Uniform(0.0, params.simulation.initial_degree_days_min))
-        sz = exp(rand(rng, Normal(params.organism.stage_size_sample_a,
-            params.organism.stage_size_sample_b / 3.0)))
         sex = (rand(rng) < sex_ratio) ? 0 : 1
+        # Individuated agents begin at the aggregate-to-agent boundary.
+        stage_val = params.organism.juvenile_max_stage
+        sz = get_stage_size(
+            behavior, stage_val, sex; type = :random, rng = rng, params = params
+        )
         mat = 0
-        stage_val = last_cohort
         return (degdays=degdays, size=sz, sex=sex, mat=mat, stage=stage_val)
     else
         degdays = rand(rng, Uniform(0.0, params.simulation.initial_degree_days_min))
@@ -1061,12 +1071,14 @@ function mortality_components(
         0.0
     end
 
-    # 6. Senescence cumulative step hazard on terminally molted adults
-    terminal = (org.sex === female) ? params.organism.max_stage_female :
-               params.organism.max_stage_male
+    # 6. Senescence cumulative step hazard on terminally molted adults.
+    # `is_mature` *is* the terminal-molt condition: `molt_probability` returns
+    # zero for a mature animal, so it never molts again whatever its stage
+    # number. Gating on `stage >= max_stage` as well excluded every animal that
+    # matured before its stage ceiling, which is most of them, so those animals
+    # never senesced at all.
     h_sen = if params.toggles.use_senescence &&
-               org.is_mature &&
-               org.stage >= terminal
+               org.is_mature
         age_years = shell_age(org, current_time, params)
         thresh = m.senescence_age_threshold
         if age_years > thresh
@@ -1165,6 +1177,8 @@ end
     dominant_mortality_cause(components) → Symbol
 
 Which hazard most plausibly caused a death, given [`mortality_components`](@ref).
+The simulation itself attributes deaths with [`sample_mortality_cause`](@ref);
+this function is a deterministic diagnostic for a components table.
 
 Dominant-cause attribution: the largest single component wins, rather than a
 fractional split across causes. A competing-risks decomposition would apportion

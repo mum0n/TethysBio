@@ -12,6 +12,13 @@ using TethysBio
     config[:n_agents] = 240
     config[:days] = 1095
 
+    # The stage-distribution mapping conserves the distribution: a stage shared
+    # by both sexes is split between them, not copied into each vector.
+    v = DEFAULT_STAGE_DISTRIBUTION
+    mapped = map_stage_distribution_to_cohorts(v)
+    @test mapped.aggregate ≈ v[1:12]
+    @test mapped.male .+ mapped.female ≈ vcat(zeros(12), v[13:end])
+
     encoded = TethysBio.WebDashboard.web_dashboard_config_toml(config)
     decoded = TOML.parse(encoded)
     @test decoded["simulation"]["grid_nx"] == 70
@@ -35,13 +42,19 @@ using TethysBio
     @test occursin("food_availability: favail", controls)
     @test occursin("id=\"ctrl_k_density\"", controls)
     @test occursin("id=\"ctrl_grid\"", controls) && occursin("value=\"70\"", controls)
+    @test occursin("id=\"ctrl_grid_y\"", controls) && occursin("value=\"80\"", controls)
+    @test occursin("grid_nx: parseInt", controls)
+    @test occursin("grid_ny: parseInt", controls)
     @test occursin("id=\"tog_energetics\" checked", controls)
     @test !occursin("id=\"tog_movement\" checked", controls)
+    @test occursin("id=\"tog_degree_days\" checked", controls)
+    @test occursin("id=\"tog_spermatheca\" checked", controls)
+    @test occursin("id=\"tog_directed_movement\" checked", controls)
     @test occursin("window.parent.postMessage({ type: 'parameters'", controls)
 
     dashboard_controls = TethysBio.WebDashboard.dashboard_controls_document(config)
     @test occursin("GEBCO Bathymetry", dashboard_controls)
-    @test occursin("45.00°N, -59.00°W", dashboard_controls)
+    @test occursin("45.00°N, 59.00°W", dashboard_controls)
     @test occursin("esriOcean", dashboard_controls)
     @test !occursin("slider_span", dashboard_controls)
     @test !occursin("aoi_box", dashboard_controls)
@@ -109,3 +122,5 @@ using TethysBio
     @test length(rebuilt_boxes) == 1
     @test rebuilt_boxes[1].xmin == 10.0 && rebuilt_boxes[1].ymax == 35.0
 end
+
+include("test_exclusion.jl")

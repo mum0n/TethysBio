@@ -188,6 +188,19 @@ include("test_fixtures.jl")
         @test ann.catch_total == ann.catch_legal
         @test all(iszero, ann.catch_total)   # fishing_probability_daily defaults to 0
         @test :surplus_production_legal in propertynames(ann)
+        # The final interval's production needs the next sample; it is NaN rather
+        # than a copy of the previous interval's value.
+        @test isnan(ann.surplus_production_total[1])
+        @test isnan(ann.surplus_production_legal[1])
+
+        # `recruits_male` is emitted at the requested recruitment stage, and the
+        # empty path carries the same column for the same arguments.
+        rs = m.params.species.recruitment_stage
+        ann_rec = extract_annual_production(agent_df, model_df; recruitment_stage = rs)
+        @test :recruits_male in propertynames(ann_rec)
+        @test ann_rec.recruits_male ≈ 0.5 .* ann_rec[!, Symbol("stage_$(rs + 1)")]
+        @test :recruits_male in propertynames(
+            empty_annual_production(agent_df; recruitment_stage = rs))
 
         # Save and reload a compressed Parquet collection inside the project.
         tmp_root = mktempdir(TethysBio._PROJECT_ROOT)
@@ -275,6 +288,11 @@ include("test_fixtures.jl")
         # Abbreviated names are not accepted
         @test !haskey(parse_cli_args(["--freq=10.0"]), :freq)
         @test parse_cli_args(["--k_cap=250.0"])[:benthic_carrying_capacity] != 250.0
+
+        # Legacy temperature aliases map onto the canonical parameters
+        alias_cfg = parse_cli_args(["--temp_base=2.5", "--temp_amplitude=1.5"])
+        @test alias_cfg[:temp_offset] == 2.5
+        @test alias_cfg[:temp_multiplier] == 1.5
     end
 
     @testset "Multi-Attribute Criteria Evaluation & Orchestrator" begin
@@ -296,6 +314,13 @@ include("test_fixtures.jl")
         @test crit.maturity_rmse >= 0.0
         @test crit.growth_rmse >= 0.0
         @test crit.size_drift >= 0.0
+        # Regression: the criterion reads the collected `safe_mean_size` column.
+        # It used to look for `size_safe_mean`, so drift was always zero.
+        w = min(m_test.params.criteria.window_steps, nrow(agent_df))
+        recent_sizes = agent_df[(end - w + 1):end, :safe_mean_size]
+        expected_drift = mean(recent_sizes) > 0.0 ?
+            abs(recent_sizes[end] - recent_sizes[1]) / mean(recent_sizes) : 0.0
+        @test crit.size_drift ≈ expected_drift
         @test crit.composite_score >= 0.0
 
         crit_extinct = evaluate_population_criteria(m_test, agent_df; min_population = 1000)
@@ -845,10 +870,13 @@ include("test_fixtures.jl")
         ) == c.total
 
         # Dominant cause is the largest component, and `:none` when all are zero.
-        @test dominant_mortality_cause(c) == :baseline   # background dominates
+        # The winner is not asserted to a fixed symbol: which hazard dominates
+        # depends on the seeded organism's size, maturity and shell age.
+        component_values = [getfield(c, k) for k in parts]
+        @test dominant_mortality_cause(c) == parts[argmax(component_values)]
         zeroed = merge(c, NamedTuple{parts}(ntuple(_ -> 0.0, length(parts))))
         @test dominant_mortality_cause(zeroed) == :none
-        one_cause = merge(c, (predation = c.baseline + 1.0,))
+        one_cause = merge(c, (predation = maximum(component_values) + 1.0,))
         @test dominant_mortality_cause(one_cause) == :predation
 
         # Every counter is live in a real run, and they partition the deaths.
@@ -907,6 +935,15 @@ include("test_fixtures.jl")
         s_stale = mortality_components(fem, 3.0, 0.0, 4000.0; params = q).senescence
         @test s_recent == 0.0
         @test s_stale > 0.0
+
+        # A crab that matures before its terminal stage still senesces: maturity
+        # stops molting, so it is terminal in the only sense that matters.
+        early = deepcopy(org)
+        early.sex = female
+        early.is_mature = true
+        early.stage = p.organism.juvenile_max_stage
+        early.last_growth_event_time = 0.0
+        @test mortality_components(early, 3.0, 0.0, 4000.0; params = q).senescence > 0.0
 
         # Fecundity senescence uses the same post-molt shell age when current_time is passed
         @test fecundity(fem; current_time = 100.0, params = p, deterministic = true) !=

@@ -407,12 +407,12 @@ Base.@kwdef mutable struct ModelProperties{B<:SpeciesBehavior}
     n_mature_males::Int = 0
     n_mature_females::Int = 0
     n_legal_males::Int = 0
-    clutch_recruitment_records::DataFrame = DataFrame(
+    clutch_hatch_records::DataFrame = DataFrame(
         hatch_time = Float64[],
         mother_size = Float64[],
         mother_mass = Float64[],
         egg_count = Int[],
-        recruits_settled = Int[],
+        hatchlings = Int[],
         density_feedback = Float64[]
     )
     aggregate_populations::AggregatePopulations = AggregatePopulations()
@@ -577,26 +577,25 @@ end
 
 Whether the fishery is open to harvest on a given day of the year.
 
-The window is `fishery.fishing_season_start` to `fishing_season_end`, given as
-**day of year** (1 to `days_per_year`), and it may wrap the year end: a start
-greater than the end is a season running from the start through 31 December and
-into January. A plain `start <= day <= end` test reduces that to *never open*, and
-the failure is invisible, because an always-closed season looks exactly like the
-fishery having been switched off.
-
-The model carries day-of-year 0-based internally (`mod(time, days_per_year)`), so
-the shift is made once here rather than at every call site.
+The window is `fishery.fishing_season_start` to `fishing_season_end`, given in
+the same day convention as every other seasonal window in the model: the
+day-of-year is `mod(time, days_per_year)`, so `0` is the first day of the model
+year. It may wrap the year end: a start greater than the end is a season running
+from the start through the end of the year and into the next. A plain
+`start <= day <= end` test reduces that to *never open*, and the failure is
+invisible, because an always-closed season looks exactly like the fishery having
+been switched off.
 """
 function fishery_open(params::IBMParameters, day_of_year::Real)
     fishery_active(params) || return false
     f = params.fishery
     dpy = params.simulation.days_per_year
     lo, hi = f.fishing_season_start, f.fishing_season_end
-    d = mod(day_of_year, dpy) + 1.0
+    d = mod(day_of_year, dpy)
     for (name, v) in (("fishing_season_start", lo), ("fishing_season_end", hi))
         if !(0.0 <= v <= dpy)
             @warn "Fishing season bound lies outside the calendar; the fishery " *
-                  "will never open." parameter = name value = v days_per_year = dpy
+                  "will never open." parameter = name value = v days_per_year = dpy maxlog = 1
             return false
         end
     end
@@ -857,7 +856,8 @@ function build_geodata_environmental_fields(
                 end
                 has_hydro_data = true
             end
-        catch
+        catch err
+            verbose && @warn "Hydrography load failed; falling back to the modelled climatology." exception = err
             has_hydro_data = false
         end
     end

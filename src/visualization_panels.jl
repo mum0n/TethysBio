@@ -576,6 +576,14 @@ function setup_ogive_panel!(ax, legal_size, realized_males, realized_females;
            color = :black, linewidth = 2.0, label = "Theoretical Male")
     lines!(ax, cw_ref, [maturity(behavior, 1, log(c); deterministic = true) for c in cw_ref],
            color = :grey40, linewidth = 2.0, linestyle = :dash, label = "Theoretical Female")
+    # The empirical markers estimate "has ever matured", so the cumulative curve
+    # is the like-for-like theoretical reference; the per-ecdysis curve is kept
+    # because its parameters are the ones the species ogive defines.
+    cum_male, cum_female = cumulative_maturity_curves(collect(cw_ref); behavior = behavior)
+    lines!(ax, cw_ref, cum_male, color = :black, linewidth = 1.2,
+           linestyle = :dot, label = "Cumulative Male")
+    lines!(ax, cw_ref, cum_female, color = :grey40, linewidth = 1.2,
+           linestyle = :dashdot, label = "Cumulative Female")
     selectivity_curve = if legal_size isa Observable
         lift(s50 -> [selectivity(behavior, c; s50 = s50) for c in cw_ref], legal_size)
     else

@@ -194,7 +194,7 @@ ui <- fluidPage(
       actionButton("btn_pause", "⏸ Pause", class = "btn-pause btn-sm",
                    title = "Pause continuous simulation stepping while preserving current agent states and history."),
       actionButton("btn_stop", "⏹ Stop / Reset", class = "btn-stop btn-sm",
-                   title = "Stop and re-seed the simulation back to Day 0 (0-01-01) using the current spatial habitat and parameter settings.")
+                   title = "Stop, re-seed the simulation with the current controls, and restart the run.")
     ),
     div(style = "display: flex; gap: 8px; align-items: center;",
       span("|", style = "color: #cbd5e1;"),
@@ -202,10 +202,10 @@ ui <- fluidPage(
       numericInput("step_days", NULL, value = 10, min = 1, max = 365, width = "65px"),
       span("Duration (y):", title = "Total simulation horizon in years (365 days/year; 1–50 years).", style = "font-size: 11.5px; font-weight: 600; color: #475569; cursor: help;"),
       numericInput("duration_years", NULL, value = 2, min = 1, max = 50, width = "60px"),
-      span("Rewind (d):", title = "Number of simulated days to roll back when clicking Rewind.", style = "font-size: 11.5px; font-weight: 600; color: #475569; cursor: help;"),
+      span("Rewind (d):", title = "Number of days removed from the displayed history when clicking Rewind. The underlying simulation state is not rewound.", style = "font-size: 11.5px; font-weight: 600; color: #475569; cursor: help;"),
       numericInput("rewind_days", NULL, value = 10, min = 1, max = 3650, width = "65px"),
       actionButton("btn_rewind", "⏪ Rewind", class = "btn-rewind btn-sm",
-                   title = "Restore the simulation history to (current day − Rewind days).")
+                   title = "Remove the last Rewind days from the displayed history. The simulation state is not rewound.")
     )
   ),
 
@@ -525,13 +525,44 @@ server <- function(input, output, session) {
   annual_records <- reactiveVal(data.frame())
   exclusion_box <- reactiveVal(NULL)
 
-  # Initialize model on startup
+  # One description of the simulation settings, shared by the startup run and
+  # Stop/Reset. They used to be two separate lists: the startup used hardcoded
+  # geometry while Stop/Reset read the controls, so the first run and every
+  # later one simulated different domains, and four controls were dropped.
+  sim_settings <- reactive({
+    list(
+      benthic_carrying_capacity_density = as.numeric(input$ctrl_capacity %||% 6000.0),
+      local_crowding_box_size = as.integer(input$ctrl_crowding_box %||% 0L),
+      grid_size = as.numeric(input$ctrl_grid %||% 1000),
+      unit_meters = as.numeric(input$ctrl_unit %||% 1.0),
+      depth_opt = as.numeric(input$ctrl_depth_opt %||% 200.0),
+      depth_sigma = as.numeric(input$ctrl_depth_sigma %||% 100.0),
+      temp_pref_min = as.numeric(input$ctrl_temp_pref_min %||% -1.5),
+      temp_pref_opt = as.numeric(input$ctrl_temp_pref_opt %||% 5.0),
+      temp_pref_max = as.numeric(input$ctrl_temp_pref_max %||% 10.0),
+      max_move_m_per_year = as.numeric(input$ctrl_max_move %||% 7300.0),
+      food_availability = as.numeric(input$ctrl_food %||% 1.0),
+      temp_offset = as.numeric(input$ctrl_temp_offset %||% 0.0),
+      temp_multiplier = as.numeric(input$ctrl_temp_mult %||% 1.0),
+      habitat_offset = as.numeric(input$ctrl_hsi_offset %||% 0.0),
+      habitat_multiplier = as.numeric(input$ctrl_hsi_mult %||% 1.0),
+      fishing_season_start = as.numeric(input$ctrl_fish_start %||% 90.0),
+      fishing_season_end = as.numeric(input$ctrl_fish_end %||% 150.0),
+      fishing_harvest_rate_annual = as.numeric(input$ctrl_fish_f %||% 0.0),
+      legal_size_male = as.numeric(input$ctrl_fish_size %||% 95.0),
+      use_energetics = isTRUE(input$tog_energetics),
+      use_thermal_stress = isTRUE(input$tog_thermal),
+      use_cannibalism = isTRUE(input$tog_cannibalism),
+      use_senescence = isTRUE(input$tog_senescence),
+      use_movement = isTRUE(input$tog_movement),
+      use_reproduction = isTRUE(input$tog_repro),
+      mpa = exclusion_box()
+    )
+  })
+
+  # Initialize model on startup from the same settings the controls show.
   observe({
-    sim <- create_crab_simulation(120, list(
-      benthic_carrying_capacity_density = 6000.0,
-      grid_size = 50,
-      unit_meters = 1000.0
-    ))
+    sim <- create_crab_simulation(120, isolate(sim_settings()))
     sim_model(sim)
     df <- run_crab_simulation(sim, 0:1)
     sim_history(df)
@@ -601,32 +632,7 @@ server <- function(input, output, session) {
   observeEvent(input$btn_pause, { is_running(FALSE) })
   observeEvent(input$btn_stop, {
     is_running(FALSE)
-    current_day(0)
-    mpa <- exclusion_box()
-    sim <- create_crab_simulation(120, list(
-      benthic_carrying_capacity_density = as.numeric(input$ctrl_capacity %||% 6000.0),
-      local_crowding_box_size = as.integer(input$ctrl_crowding_box %||% 0L),
-      grid_size = as.numeric(input$ctrl_grid %||% 1000),
-      unit_meters = as.numeric(input$ctrl_unit %||% 1.0),
-      depth_opt = as.numeric(input$ctrl_depth_opt %||% 200.0),
-      depth_sigma = as.numeric(input$ctrl_depth_sigma %||% 100.0),
-      temp_pref_min = as.numeric(input$ctrl_temp_pref_min %||% -1.5),
-      temp_pref_opt = as.numeric(input$ctrl_temp_pref_opt %||% 5.0),
-      temp_pref_max = as.numeric(input$ctrl_temp_pref_max %||% 10.0),
-      max_move_m_per_year = as.numeric(input$ctrl_max_move %||% 7300.0),
-      food_availability = as.numeric(input$ctrl_food %||% 1.0),
-      fishing_season_start = as.numeric(input$ctrl_fish_start %||% 90.0),
-      fishing_season_end = as.numeric(input$ctrl_fish_end %||% 150.0),
-      fishing_harvest_rate_annual = as.numeric(input$ctrl_fish_f %||% 0.0),
-      legal_size_male = as.numeric(input$ctrl_fish_size %||% 95.0),
-      use_energetics = isTRUE(input$tog_energetics),
-      use_thermal_stress = isTRUE(input$tog_thermal),
-      use_cannibalism = isTRUE(input$tog_cannibalism),
-      use_senescence = isTRUE(input$tog_senescence),
-      use_movement = isTRUE(input$tog_movement),
-      use_reproduction = isTRUE(input$tog_repro),
-      mpa = mpa
-    ))
+    sim <- create_crab_simulation(120, sim_settings())
     sim_model(sim)
     df <- run_crab_simulation(sim, 0:1)
     sim_history(df)
@@ -638,7 +644,7 @@ server <- function(input, output, session) {
     is_running(FALSE)
     h <- sim_history()
     if (nrow(h) > 1) {
-      rw <- as.numeric(input$rewind_days %||% 30)
+      rw <- as.numeric(input$rewind_days %||% 10)
       target_t <- max(1, tail(h$times, 1) - rw)
       keep <- h$times <= target_t
       if (!any(keep)) keep[1] <- TRUE

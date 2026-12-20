@@ -816,7 +816,14 @@ function plot_stock_recruitment(
     end
 
     n = nrow(df)
-    if n == 0 || !(:spawners in propertynames(df)) || !(:recruits in propertynames(df))
+    recruit_col = if :recruits in propertynames(df)
+        :recruits
+    elseif :hatchlings in propertynames(df)
+        :hatchlings
+    else
+        nothing
+    end
+    if n == 0 || !(:spawners in propertynames(df)) || recruit_col === nothing
         Label(
             fig[1, 1:3],
             "No recruitment events recorded\n(simulation duration < incubation or zero mature females)",
@@ -827,9 +834,11 @@ function plot_stock_recruitment(
     end
 
     s_vals = Float64.(df.spawners)
-    r_vals = Float64.(df.recruits)
-    rps_vals = (hasproperty(df, :recruits_per_spawner)) ?
-        Float64.(df.recruits_per_spawner) :
+    r_vals = Float64.(df[!, recruit_col])
+    ratio_col = (recruit_col === :recruits) ? :recruits_per_spawner :
+                :hatchlings_per_spawner
+    rps_vals = (hasproperty(df, ratio_col)) ?
+        Float64.(df[!, ratio_col]) :
         [(s > 0.0 ? r / s : 0.0) for (s, r) in zip(s_vals, r_vals)]
 
     actual_fits = (fits === nothing) ? fit_stock_recruitment(s_vals, r_vals) : fits
@@ -842,7 +851,8 @@ function plot_stock_recruitment(
         fig[1, 1],
         title = "A: Stock-Recruitment Curves",
         xlabel = "Spawning Stock Index (10³ eggs / biomass)",
-        ylabel = "Benthic Recruits (Stage 4 Count)"
+        ylabel = recruit_col === :hatchlings ? "Hatched Larvae (Stage 1)" :
+                 "Benthic Recruits (Stage 4 Count)"
     )
     scatter!(
         ax1, s_vals, r_vals,
@@ -858,8 +868,9 @@ function plot_stock_recruitment(
         r_rk = [rk.predict(s) for s in s_grid]
 
         bh_rmax_lbl = isfinite(bh.R_max) ? string(round(Int, bh.R_max)) : "Inf"
-bh_lbl = "Beverton-Holt (R²=$(round(bh.R2, digits=2)), Rmax=$(bh_rmax_lbl))"
-        rk_lbl = "Ricker (R²=$(round(rk.R2, digits=2)), Rmax=$(round(Int, rk.R_max)))"
+        rk_rmax_lbl = isfinite(rk.R_max) ? string(round(Int, rk.R_max)) : "Inf"
+        bh_lbl = "Beverton-Holt (R²=$(round(bh.R2, digits=2)), Rmax=$(bh_rmax_lbl))"
+        rk_lbl = "Ricker (R²=$(round(rk.R2, digits=2)), Rmax=$(rk_rmax_lbl))"
 
         lines!(ax1, collect(s_grid), r_bh, label = bh_lbl, linewidth = 2.5, color = :seagreen)
         lines!(ax1, collect(s_grid), r_rk, label = rk_lbl, linewidth = 2.5,

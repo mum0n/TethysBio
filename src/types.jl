@@ -1176,6 +1176,12 @@ function IBMParameters(; kwargs...)
             leslie_kwargs[sym] = v
         elseif sym in fieldnames(CriteriaParams)
             criteria_kwargs[sym] = v
+        elseif sym in fieldnames(IBMParameters) || sym in runtime_config_keys()
+            # Section containers and run-only keys (grid, n_agents, paths) are not
+            # struct fields; they are consumed by the callers that pass them.
+        else
+            @warn "IBMParameters received an unknown keyword; it will be ignored" key =
+                sym
         end
     end
     toggles = get(kwargs, :toggles, ProcessToggles(; toggles_kwargs...))
@@ -1244,6 +1250,12 @@ function Base.getproperty(p::IBMParameters, sym::Symbol)
     owner === nothing && return getfield(p, sym)
     return getproperty(getfield(p, owner), sym)
 end
+
+# `getproperty` forwards nested parameter names, so `propertynames` must report
+# them too: otherwise `hasproperty(p, :legal_size_male)` is false although
+# `p.legal_size_male` works, and introspection disagrees with access.
+Base.propertynames(::IBMParameters, private::Bool = false) =
+    (fieldnames(IBMParameters)..., Tuple(keys(IBM_FIELD_OWNER))...)
 
 const RESCAN_IMMUTABLE = (:grid_nx, :grid_ny, :grid_size, :dt, :seed)
 

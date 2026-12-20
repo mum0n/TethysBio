@@ -437,7 +437,8 @@ end
 """
     fit_generalized_leslie_model(stage_matrix, catch_matrix=zeros(size(stage_matrix));
                                  stages=build_stages(),
-                                 years=1:size(stage_matrix, 2))
+                                 years=1:size(stage_matrix, 2),
+                                 leslie_params=LeslieParams())
 
 Fit a generalized Leslie (Lefkovitch) stage-structured transition matrix model to
 multi-year stage abundance trajectories:
@@ -458,7 +459,8 @@ function fit_generalized_leslie_model(
     stage_matrix::Matrix{Float64},
     catch_matrix::Matrix{Float64} = zeros(size(stage_matrix));
     stages::Vector{StageDefinition} = build_stages(),
-    years::AbstractVector{Int} = 1:size(stage_matrix, 2)
+    years::AbstractVector{Int} = 1:size(stage_matrix, 2),
+    leslie_params::LeslieParams = LeslieParams()
 )
     S, T = size(stage_matrix)
     if S != length(stages)
@@ -503,7 +505,7 @@ function fit_generalized_leslie_model(
     m6_idx = isempty(male_indices) ? 3 : first(male_indices)
     f6_idx = isempty(female_indices) ? 10 : first(female_indices)
 
-    lp = LeslieParams()
+    lp = leslie_params
     base_stage = Float64(lp.first_sex_specific_stage)
 
     """
@@ -1206,11 +1208,8 @@ function evaluate_population_criteria(
     living_organisms = collect(allagents(model))
     n_living = length(living_organisms)
 
-    is_persistent = n_living >= n_min
-    is_bounded = n_living <= n_max
-
-    # Observed peak, so a transient overshoot is reported rather than hidden behind
-    # a pass/fail on the final value alone.
+    # Observed peak, so a transient overshoot is reported rather than hidden
+    # behind a pass/fail on the final value alone.
     peak_population = n_living
     if nrow(agent_df) > 0
         for candidate in (:length_stage, :count_stage, :total_organisms, :total_numbers)
@@ -1220,6 +1219,13 @@ function evaluate_population_criteria(
             end
         end
     end
+
+    # Persistence is a statement about the surviving population, so it reads the
+    # final count. Boundedness is a statement about the run, so it reads the peak:
+    # a population that exploded past the ceiling and then collapsed was not
+    # bounded, and judging it on the final value alone would call it one.
+    is_persistent = n_living >= n_min
+    is_bounded = peak_population <= n_max
 
     if n_living == 0
         return (
@@ -1255,8 +1261,12 @@ function evaluate_population_criteria(
     end
 
     # 2. Steady size structure (drift over recent steps)
+    # `safe_mean_size` is the column `default_agent_observations` produces for
+    # `(:size, safe_mean)`; `mean_size` is kept as a fallback for callers that
+    # rename it. The previous spelling, `size_safe_mean`, matched neither, so the
+    # drift was always zero and this criterion always passed.
     size_col = nothing
-    for candidate in [:size_safe_mean, :mean_size]
+    for candidate in [:safe_mean_size, :mean_size]
         if candidate in propertynames(agent_df)
             size_col = candidate
             break

@@ -1,7 +1,7 @@
 # =============================================================================
 # Snow crab configuration — complete and self-contained
 # =============================================================================
-# Every parameter the model declares is written out here: 262 inputs, no more and
+# Every parameter the model declares is written out here: 282 inputs, no more and
 # no fewer. `test/runtests.jl` asserts this file agrees with the parameter structs
 # in both directions, so a key here that no longer exists fails the suite rather
 # than being silently ignored.
@@ -12,12 +12,9 @@
 # be read, diffed and edited as the single description of a snow crab run without
 # cross-referencing another file.
 #
-# Only four values differ from the struct defaults, each marked
-#
-#     # >>> snow crab override
-#
-# with its rationale: the operating scale in [simulation] and the carrying capacity
-# in [environment]. Everything else is the baseline the model is calibrated
+# Four values differ from the struct defaults: `grid_nx`/`grid_ny` (operating
+# scale, [simulation]) and `use_geodata`/`bathymetry_source` (local environmental
+# fields, [environment]). Everything else is the baseline the model is calibrated
 # against, and moving to a different crab species means editing this one file.
 #
 # Every parameter is also settable by exact name on the command line, e.g.
@@ -119,18 +116,17 @@ geodata_store_dir     = "data/environmental"
 food_availability               = 1.0     # Relative food availability multiplier (1.0 = base run, 1.1 = +10%, 0.9 = -10%)
 food_max                        = 10.0    # Base local benthic food density
 food_replenishment_rate         = 0.1     # Base daily replenishment increment per cell
-# Density-dependent crowding. Total benthic abundance N is `individuated +
-# aggregate`, and the mortality feedback is 1 + (N / K)^exponent.
+# Density-dependent crowding. The feedback on individual mortality is
+# `1 + (N_measured / K)^exponent`, where N_measured counts individuated crabs at
+# stage >= 11 (the empirically measured size fraction) and K is the density times
+# the domain area in km^2. On this 1 km^2 domain K = 6000 at the configured
+# density of 6000 individuals km^-2. The shipped configuration seeds 2000
+# stage-1 aggregate larvae and no individuated crabs, so the multiplier is 1.0
+# on day one.
 #
-# K must exceed the seeded stock, which here is 2000 individuals plus the aggregate
-# cohorts (2000 eggs, then 500 per stage over stages 1 to 5) = 6500.
-#
-# >>> snow crab override
-# Total benthic capacity for the whole 1 km^2 domain, about 10000 organisms per
-# square kilometre. The seeded stock is 6500, so the density multiplier starts at
-# 1.42 and rises as the population grows; at the baseline value of 12000 for a
-# 1 km^2 domain the multiplier would be 1.29 and the ceiling would sit closer to
-# the stock than to the recruitment it is meant to regulate.
+# These two values are identical to the baseline. They are kept here because the
+# file is a complete description of a snow crab run, not because they override
+# anything.
 benthic_carrying_capacity_density = 6000.0 # Carrying capacity density (individuals / km^2) for instars >= 8
 benthic_carrying_capacity       = 6000.0  # Carrying capacity for instars >= 8 (derived from density * area_km^2)
 benthic_carrying_capacity_exponent = 2.0  # Exponent in 1 + (N / K)^exponent
@@ -189,7 +185,7 @@ max_stage_female             = 16      # Terminal developmental stage, females (
 # arrive with the stage identity stripped.
 stage_labels = ["Egg", "z1", "z2", "m", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     "10", "11", "12", "13", "14", "15", "16"]
-juvenile_max_stage           = 12      # Last stage before benthic life
+juvenile_max_stage           = 12      # Stage at which aggregate cohorts individuate into agents
 # Size (mm) at or above which an individual counts as past the juvenile phase for
 # allometry and for display, even if it never matured. A size test, not a
 # reproductive one: spawning stock uses maturity, not this threshold. It also
@@ -211,7 +207,7 @@ metabolic_optimal_temperature   = 3.0    # Temperature of peak scope
 metabolic_optimal_sigma         = 2.5    # Width of the scope-for-growth curve
 specific_dynamic_action         = 0.15   # Respiration / assimilation scaling
 # --- Molt energetics and hazard ---
-energy_molt_slope            = 0.03      # Energy cost slope on mass
+energy_molt_slope            = 0.03      # Energy cost slope on carapace width (per mm)
 energy_molt_floor            = 2.0       # Energy cost floor
 molt_energy_retention        = 0.1       # Fraction of pre-molt energy retained
 molt_energy_base_fraction    = 0.85      # Baseline molt energy fraction
@@ -226,9 +222,9 @@ shell_condition_days        = [30.0, 365.0, 730.0, 1277.5]  # Condition checkpoi
 # --- Eggs ---
 egg_mass_g                  = 7.0e-5     # Mass per egg (g)
 egg_size_mm                 = 0.6        # Egg diameter (mm)
-# Probability of removing an energy deficit as mortality rather than
-# suppressing it. Below 1.0 a starving individual may instead lose condition and
-# recover if food returns.
+# Probability that an individual with a non-positive energy reserve stays put
+# for this step instead of moving (movement lethargy). It is not a mortality
+# probability: mortality from the deficit is the starvation hazard.
 energy_deficit_removal_probability = 0.75
 
 # -----------------------------------------------------------------------------
@@ -242,13 +238,13 @@ energy_deficit_removal_probability = 0.75
 # Male L50 of 91.8 mm and female L50 of 51.6 mm: the sexes diverge sharply above
 # ~60 mm, which is what makes the spawner-weight calculation sex-structured.
 maturity_l50_male         = 91.8        # Male size at 50% maturity (mm)
-maturity_l50_male_sd      = 1.2         # Between-cohort SD of the male L50
+maturity_l50_male_sd      = 1.2         # Between-individual SD of the male L50 draw
 maturity_slope_male       = 6.9957      # Male logistic slope
-maturity_slope_male_sd    = 0.25        # SD of the male slope
+maturity_slope_male_sd    = 0.25        # SD of the male slope draw
 maturity_l50_female       = 51.6        # Female size at 50% maturity (mm)
-maturity_l50_female_sd    = 0.8         # Between-cohort SD of the female L50
+maturity_l50_female_sd    = 0.8         # Between-individual SD of the female L50 draw
 maturity_slope_female     = 12.9812     # Female logistic slope
-maturity_slope_female_sd  = 0.4         # SD of the female slope
+maturity_slope_female_sd  = 0.4         # SD of the female slope draw
 maturity_size_gate        = 35.0        # No maturation below this size (mm)
 maturity_l50_temp_slope   = -2.0        # L50 shift per deg C from reference
 maturity_temp_reference   = 4.0         # Reference temperature for that shift
@@ -275,21 +271,20 @@ leslie_legal_size_male          = 95.0   # Size at or above which a stage is leg
 leslie_first_legal_stage_male   = 14     # Backstop for the largest male stages
 leslie_first_repro_stage_female = 12     # First female stage counted as reproductive
 # --- Recruitment ---
-# The stage counted as recruitment: the cohort immediately before maturity onset,
-# one stage short of the first reproductive stage. The classical stock-recruit
-# quantity is recruits per spawner, so this is an abundance at the last stage
-# before the animals count as spawners. Must be an individuated stage, above
-# juvenile_max_stage, because it is sex-specific and AggregateGroup has no sex
-# field. Under stage_labels this is label "8", instar 8.
+# The stage counted as recruitment, used by the delay-difference fit and the
+# stock-recruitment panels. It is a post-individuation, sex-specific stage: 13 is
+# the first stage above the female first-reproductive stage (12) in the stage
+# table, and it must be above juvenile_max_stage because AggregateGroup carries no
+# sex field. Under stage_labels this is label "10" (benthic instar 10).
 recruitment_stage = 13           # Recruitment = abundance at this stage
 # --- Fecundity (Moncton form) ---
 fecundity_parameterization     = "moncton"    # "moncton" or "stmarie"
-fecundity_primiparous_intercept = -0.7229     # Primiparous log-eggs intercept
-fecundity_primiparous_slope     = 2.94        # Primiparous log-eggs slope
-fecundity_primiparous_err       = 0.09        # Primiparous residual SD
-fecundity_multiparous_intercept = 0.0158      # Multiparous log-eggs intercept
-fecundity_multiparous_slope     = 2.5811      # Multiparous log-eggs slope
-fecundity_multiparous_err       = 0.145       # Multiparous residual SD
+fecundity_primiparous_intercept = -0.7229     # Primiparous log10-eggs intercept
+fecundity_primiparous_slope     = 2.94        # Primiparous log10-eggs slope
+fecundity_primiparous_err       = 0.09        # Primiparous residual SD (log10)
+fecundity_multiparous_intercept = 0.0158      # Multiparous log10-eggs intercept
+fecundity_multiparous_slope     = 2.5811      # Multiparous log10-eggs slope
+fecundity_multiparous_err       = 0.145       # Multiparous residual SD (log10)
 fecundity_intercept_sd          = 0.05        # SD of the intercept estimate
 # --- Fecundity (St. Mary form) ---
 fecundity_stmarie_exponent    = 2.725    # St. Mary power-law exponent
@@ -429,9 +424,9 @@ hatch_peak_ref_doy           = 60.0    # Modal hatch DOY at hatch_temp_ref (Mar 
 hatch_sd_days                = 20.0    # Seasonal spread within Jan-Apr hatch window (days)
 hatch_arrhenius_ea_ev        = 0.55    # Embryonic Arrhenius activation energy (eV; Q10 ≈ 2.34)
 hatch_temp_ref               = 3.0     # Reference bottom temperature for hatching (°C)
-molt_season_min_stage        = 13      # Youngest stage that can molt
-molt_thermal_onset           = 10.0    # Temperature at which molting is possible
-molt_thermal_bandwidth       = 3.0     # Width of the thermal molt window
+molt_season_min_stage        = 13      # First stage confined to the seasonal molt window
+molt_thermal_onset           = 10.0    # Temperature above which ecdysis is inhibited (°C)
+molt_thermal_bandwidth       = 3.0     # Inhibition width: factor max(0, 1-((T-onset)/width)^2)
 
 # -----------------------------------------------------------------------------
 # [mortality] — annual instantaneous rates, converted to daily hazards
@@ -473,11 +468,11 @@ thermal_exponent    = 1.5  # Exponent on the thermal excess
 senescence_age_threshold = 3.0  # Shell age at which senescence starts (years)
 senescence_exp_rate      = 0.8  # Exponential rate past the threshold
 # --- Cannibalism ---
-cannibalism_size_threshold    = 35.0  # Minimum predator size (mm)
+cannibalism_size_threshold    = 35.0  # Prey size ceiling (mm): juveniles below it are vulnerable
 cannibalism_density_reference = 10.0  # Reference local density
 cannibalism_density_cap       = 2.0   # Cap on the density multiplier
 # --- Aggregate (pre-individuation) groups ---
-aggregate_transition_hazard     = 0.35  # Per-ecdysis death hazard
+aggregate_transition_hazard     = 0.35  # Daily cohort molt/transition hazard
 # Baseline daily hazard for an aggregate cohort, indexed by stage through
 # `stage_schedule_lookup` (a shorter list holds its last value for higher stages).
 # These cohorts predate individuation, so they carry the pelagic and early-benthic
@@ -511,9 +506,9 @@ legal_size_male           = 95.0
 # result the model produces. Set it to the rate your scenario implies.
 fishing_probability_daily = 0.0    # Daily probability a legal male is caught
 fishing_harvest_rate_annual = 0.0  # Target finite annual harvest rate (0-0.99); overrides daily probability when > 0
-fishing_season_start        = 90.0   # First day of the fishing season
+fishing_season_start        = 90.0   # First day of the fishing season (0-based day of year)
 no_take_proportion          = 0.0    # Fraction of grid columns (leftmost) in the no-take zone
-fishing_season_end          = 150.0  # Last day of the fishing season
+fishing_season_end          = 150.0  # Last day of the fishing season (0-based, inclusive)
 # Optional harvest selectivity gates beyond legal carapace width:
 # min_harvest_shell_condition = 2 excludes newly molted soft-shell (CC1) males;
 # require_mature_harvest = true restricts retention to morphometrically mature

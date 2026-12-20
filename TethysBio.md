@@ -13,7 +13,7 @@ affiliation:
 keyword: |
   Keywords: TethysBio, Chionoecetes opilio, individual-based model, Agents.jl, modular species dispatch, terminal molt, Boltzmann-Arrhenius phenology, bioenergetics, spermathecal storage, stock assessment, macro-ecological modeling
 abstract: |
-  This document describes the architecture, mathematical formulations, command-line interface, and public API of the biological Individual and Agent Based Model (`TethysBio`) engine. The engine implements a high-performance, modular individual- and cohort-based simulation system for organismal population dynamics, bioenergetics, and harvest management. Species-specific biological processes (allometry, developmental thresholds, ecdysis, and reproduction) are fully decoupled from generic individual-based model (IBM) simulation logic via an extensible behavioral dispatch interface (`SpeciesBehavior`). A complete concrete implementation is provided for the snow crab (*Chionoecetes*).
+  This document describes the architecture, mathematical formulations, command-line interface, and public API of the biological Individual and Agent Based Model (`TethysBio`) engine. The engine implements a modular individual- and cohort-based simulation system for organismal population dynamics, bioenergetics, and harvest management. Species-specific biological processes (allometry, developmental thresholds, ecdysis, and reproduction) are fully decoupled from generic individual-based model (IBM) simulation logic via an extensible behavioral dispatch interface (`SpeciesBehavior`). A complete concrete implementation is provided for the snow crab (*Chionoecetes opilio*).
 ---
 
 
@@ -76,7 +76,7 @@ Allometry   Development         Phenology         Reproduction
 
 Species behavioral dispatch represents the explicit extensibility interface of the package. Methods in the generic simulation tier (`stage_size_lower_bound`, `growth_increment`, and `build_stages`) require an explicit `SpeciesBehavior` instance, raising a runtime error if called with an unrecognized or unconfigured dispatch type. This strict dispatch contract guarantees that newly parameterized species are evaluated against their own biological rates rather than inheriting reference parameters.
 
-Two reporting invariants characterize the demographic output series. Total catch (`catch_total`) and legal catch (`catch_legal`) are reported as separate columns to conform to stock assessment conventions. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals strictly to morphometrically mature males exceeding legal size limits ($CW \ge 95$ mm). Both series report identical values unless experimental configurations explicitly admit sublegal retention. Commercial fishery activation is controlled by `fishery.fishing_probability_daily` and `fishery.fishing_harvest_rate_annual`; setting both to zero disables harvest removals without secondary configuration switches.
+Two reporting invariants characterize the demographic output series. Total catch (`catch_total`) and legal catch (`catch_legal`) are reported as separate columns to conform to stock assessment conventions. Under the baseline commercial configuration, the harvest gate evaluates individual eligibility through `is_legal_male`, restricting removals to males at or above the legal carapace width ($CW \ge 95$ mm) and the adult size threshold. Maturity is not required unless `fishery.require_mature_harvest` is set: the regulation is size-based. Both series report identical values unless experimental configurations explicitly admit sublegal retention. Commercial fishery activation is controlled by `fishery.fishing_probability_daily` and `fishery.fishing_harvest_rate_annual`; setting both to zero disables harvest removals without secondary configuration switches, and a positive annual rate takes precedence over the daily probability.
 
 ## 2. Package Organization
 
@@ -96,12 +96,13 @@ TethysBio/
 │   ├── TethysBio.jl                  # Module definition, includes, and exported public APIs
 │   ├── types.jl                      # Core type system: Organism, StageDefinition, IBMParameters
 │   ├── organism_dynamics.jl          # Bioenergetics, mass-conserving ecdysis, mortality, cohort dynamics
-│   ├── species.jl                    # Species behaviour: allometry, Arrhenius phenology, reproduction
+│   ├── species.jl                    # Species behavior: allometry, Arrhenius phenology, reproduction
 │   ├── simulation.jl                 # ModelProperties, configuration loading, grid & cohort initialization
 │   ├── simulation_step.jl            # Local B×B crowding, habitat taxis, agent_step!, model_step!
 │   ├── cli.jl                        # CLI entry points: parsing, configuration layers, reporting
 │   ├── assimilation.jl               # Environmental store: local dataset fetch, manifest, read-back
 │   ├── environmental_io.jl           # Local bathymetry, hydrography, and coastline loaders
+│   ├── project_paths.jl              # Project-root and data-directory resolution with containment checks
 │   ├── hsi.jl                        # Habitat suitability index cubes and bioenergetic scope
 │   ├── dashboard_shared.jl           # Shared AOI, stage-cohort, and TOML scenario export helpers
 │   ├── dashboard_widgets.jl          # Shared widget control builders
@@ -123,6 +124,10 @@ TethysBio/
 │   ├── research_workflow.jl         # Non-interactive run, dashboard export, macro fitting, criteria
 │   ├── fetch_environmental.jl        # ETOPO/WOA23 and coastline ingestion CLI
 │   ├── fit_macro_models.jl           # Post-hoc macro-model fitting CLI for saved results
+│   ├── plot_seasonal_cycles.jl       # Seasonal temperature/chlorophyll figure generation
+│   ├── plot_maritimes_maps.jl        # Maritimes region bathymetry and map figures
+│   ├── plot_nw_atlantic_currents.jl  # Northwest Atlantic current schematic
+│   ├── register_lakehouse.jl         # Tethys lakehouse registration helper
 │   └── check_js_parity.jl            # Automated parameter parity check against agentsnowcrab
 └── test/
     ├── runtests.jl           # Suite entry point: biology, macro, config, simulation, habitat, html, vis
@@ -133,10 +138,11 @@ TethysBio/
     ├── test_macro_dynamics.jl
     ├── test_simulation_agents.jl
     ├── test_config_parameters.jl
+    ├── test_exclusion.jl     # Spatial exclusion-zone geometry (not included by runtests)
     └── test_visualization_gui.jl
 ```
 
-The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the parity constants, and `docs/abm_methods.txt` records the `ABM` package API.
+The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the R model functions (it does not compare against Julia output), and `docs/abm_methods.txt` records the `ABM` package API. The port is illustrative rather than a verified parity implementation: its ABM composes mortality differently and does not model recruitment from hatched larvae.
 
 ### Component Roles
 
@@ -146,7 +152,7 @@ The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the b
 | [`src/organism_dynamics.jl`](src/organism_dynamics.jl) | Implements generic biological interfaces, Kleiber metabolic bioenergetics ($W^{0.75}$) with Boltzmann-Arrhenius maintenance scaling, Holling Type II consumption, mass-conserving ecdysis mechanics, competing-risks mortality hazards, and developmental-quantum cohort merging. |
 | [`src/species.jl`](src/species.jl) | Implements `SpeciesParams`, `SpeciesBehaviorImpl`, empirical Hiatt increments, log-logistic maturity schedules, allometric fecundity, Boltzmann-Arrhenius rate and physiological degree-day scaling (`arrhenius_rate`, `arrhenius_degree_day_increment`), and seasonal clutch hatching (`sample_seasonal_hatch_day`). |
 | [`src/simulation.jl`](src/simulation.jl) | Declares typed `ModelProperties{B<:SpeciesBehavior}`, manages model instantiation (`initialize_model`), environmental field generation, and batch execution (`run_simulation`). |
-| [`src/simulation_step.jl`](src/simulation_step.jl) | Implements $C^0$ bilinear $B \times B$ localized crowding feedback, 9-point Moore habitat taxis with 8-direction inhospitable escape probes, `agent_step!`, and `model_step!`. |
+| [`src/simulation_step.jl`](src/simulation_step.jl) | Implements $C^0$ bilinear $B \times B$ localized crowding feedback, habitat taxis over the movement neighbourhood with 8-direction inhospitable escape probes, `agent_step!`, and `model_step!`. |
 | [`src/cli.jl`](src/cli.jl) | Resolves the two-layer configuration (baseline `default.toml` plus a run overlay), parses CLI switches into typed parameters, and provides terminal reporting, snapshot telemetry, batch figure export and `julia_main` binary entry points. |
 | [`src/environmental_io.jl`](src/environmental_io.jl) | Loads local Parquet, JLD2, and Zarr environmental stores, resolves bathymetry and monthly hydrography paths, and maps coastline geometries. |
 | [`src/assimilation.jl`](src/assimilation.jl) | Assimilates environmental inputs into the package-local store under data/. |
@@ -219,9 +225,9 @@ $$\Delta \text{DD}_t = (T_{\text{ref}} - T_0) \cdot r(T_t) \, \Delta t, \quad T_
 
 This formulation equals $4.5^\circ\text{C}\cdot\text{d/day}$ at $T = 3.0^\circ\text{C}$ while remaining smooth and strictly positive across sub-zero Cold Intermediate Layer waters. Transition between successive zoeal and megalopal stages requires 270 degree-days per stage, subject to minimum stage durations of 36, 36, and 42 days for Zoea I, Zoea II, and Megalopa.
 
-Pelagic larval survival follows a concave thermal tolerance response centered at optimal temperature $T_{\text{opt}} = 11.0^\circ\text{C}$ with bandwidth $\sigma_T = 3.5^\circ\text{C}$:
+Pelagic larval mortality is amplified away from the optimal temperature $T_{\text{opt}} = 11.0^\circ\text{C}$ with bandwidth $\sigma_T = 3.5^\circ\text{C}$ by the convex hazard multiplier:
 
-$$h_{\text{temp}}(T) = \exp\left( \frac{1}{2} \left( \frac{T - T_{\text{opt}}}{\sigma_T} \right)^2 \right)$$
+$$h_{\text{temp}}(T) = 1 + \frac{1}{2} \left( \frac{T - T_{\text{opt}}}{\sigma_T} \right)^2$$
 
 Larvae that exceed 84 days in pelagic stages without transitioning incur an escalating over-age developmental mortality hazard:
 
@@ -234,10 +240,13 @@ $$Z_{\text{overage}} = \begin{cases} 0.05 \cdot \frac{t_{\text{stage}} - 84.0}{1
 
 `configs/snowcrab.toml` configures a **1000 × 1000** grid, which at one cell per
 metre is a 1 km × 1 km footprint — the scale of a single snow crab survey
-stratum — with `benthic_carrying_capacity = 10000`, roughly 10000 organisms per
-square kilometre. The shipped seeding holds one 2000-member aggregate clutch at
-stage 1 and an empty individuated stock, so day one runs exactly 2000 benthic
-organisms and the density multiplier is $1 + (2000/10000)^2 = 1.04$.
+stratum. The carrying capacity density is 6000 individuals km⁻², so over the
+1 km² footprint K = 6000; on the default 100 × 100 synthetic grid the area is
+0.01 km² and the configured scalar `benthic_carrying_capacity = 6000` is used.
+The shipped seeding holds one 2000-member aggregate clutch at stage 1 and an
+empty individuated stock, so day one runs 2000 pelagic stage-1 larvae and no
+benthic organisms; the density multiplier, which counts individuated crabs at
+stage ≥ 11, is therefore 1.0 at the start.
 
 ### Measured run cost (benchmarked 2026-10-23)
 
@@ -263,8 +272,8 @@ per-step observation columns collected.
 | Cost | Detail |
 |---|---|
 | Aggregate cohorts | The largest win, and a real defect. A cohort that both survives and transitions kept its survivor group and emitted a *new* group for the transitions, at the same cell and the stage it would occupy next day. Those children fragmented in turn, so the group count grew geometrically: a 500-day run reached **1135 groups for six stages**, and the per-step cost is linear in the group count. Cohorts at the same stage and cell are now merged, with abundances summed and size, mass, age, degree-days and last-growth time abundance-weighted. A run now holds **12 groups**, and this step went from **143 ms to 0.3 ms**. |
-| Temperature field | Drawn in place with `randn!` and scaled by broadcast. It used to be `rand(rng, Normal(0, sd), dims)`, which allocates a *second* full-size matrix every step: 7.6 MB per day and 5.4 GB over two years. Measured 9.0 ms/day → 2.3 ms/day, with no allocation. |
-| Food field | Rewritten as the affine map it is, `F = (1 - r·dt)·F + r·f_max·dt`: one multiply-add per cell instead of a subtract, two multiplies and an add. |
+| Temperature field | Now a deterministic seasonal fill (`fill!` with the sinusoidal target), so it allocates nothing. An earlier version drew Gaussian noise in place with `randn!` after replacing `rand(rng, Normal(0, sd), dims)`; the noise was later removed in favour of deterministic drivers, and that optimization no longer exists in the code. |
+| Food field | Exact exponential relaxation toward `f_max`, `F ← max(0, f_max + (F - f_max)·exp(-r·dt))`, as one fused broadcast per step. |
 | Density multiplier | `1 + (N/K)^exponent` was evaluated once per organism per day, walking the cohorts each time; profiling put a quarter of the run there. It is now computed once per step, after the cohorts have advanced, and cached on the model. |
 | `model.params` | Hoisted out of `agent_step!`. Every access is a symbol lookup into the properties dictionary, and the function read it about a dozen times per organism per day. |
 | `IBMParameters` property reads | Its `getproperty` resolved a nested access with `fieldnames(IBMParameters)` — which returns a fresh `Vector{Symbol}` on every call — plus a chain of `hasfield` checks. It is now one dictionary lookup. |
@@ -313,7 +322,7 @@ julia --project=. scripts/organism_ibm.jl [OPTIONS]
 | `--temp_offset=<float>` | Float | `0.0` | Baseline bottom-temperature offset (°C); anomaly on top of the hydrographic mean. |
 | `--temp_multiplier=<float>` | Float | `1.0` | Seasonal temperature multiplier on the synthetic oscillation; scales temperature anomalies. |
 | `--temp_base=<float>`, `--temp_amplitude=<float>` | Float | — | Legacy aliases for `--temp_offset` and `--temp_multiplier`. |
-| `--benthic_carrying_capacity=<float>` | Float | `12000.0` | Total benthic capacity for the whole model, not per cell. |
+| `--benthic_carrying_capacity=<float>` | Float | `6000.0` | Total benthic capacity for the whole model, not per cell. |
 | `--frequency_days=<float>` | Float | `365.0` | Output sampling interval. |
 | `--snapshot_day=<float>` | Float | `274.0` | Annual survey snapshot day of year. |
 | `--output_dir=<path>` | String | `outputs` | Local destination for figures and animation. |
@@ -321,7 +330,8 @@ julia --project=. scripts/organism_ibm.jl [OPTIONS]
 | `--save_path=<path>` | String | `simulation_results` | Project-local results collection path; paths outside TethysBio are rejected. |
 | `--plot=<bool>` | Bool | `false` | Export diagnostic figures. |
 | `--animate=<bool>` | Bool | `false` | Record an animation. |
-| `--gui=<bool>` | Bool | `false` | Launch the interactive dashboard. |
+| `--gui=<bool>` | Bool | `false` | Deprecated alias for `--html`: launches the web dashboard (the GLMakie desktop GUI was removed). |
+| `--html=<bool>` | Bool | `false` | Launch the standalone interactive HTML browser dashboard. |
 
 Flag names are the TOML key names verbatim. There are no abbreviations or
 alternative spellings; an unrecognized name is reported as a warning and ignored
@@ -331,7 +341,7 @@ a whole schedule as `--intermolt_days_schedule=60,75,90`.
 
 The fishery ships switched off: `fishery.fishing_probability_daily` is `0.0`, and
 that is the only switch -- there is no `use_fishery` toggle -- so no animal is
-harvested until you set that probability.
+harvested until that probability is set.
 
 ### Simulation result collection
 
@@ -389,7 +399,7 @@ Spatial agent structure tracked by `Agents.jl`.
     age_days::Float64                      # Total age in days
     size::Float64                          # Carapace size in millimeters
     mass::Float64                          # Wet body mass in grams
-    energy_reserve::Float64                # Stored energy pool (J or normalized)
+    energy_reserve::Float64                # Stored reserve (wet-mass-equivalent grams)
     last_growth_event_time::Float64        # Simulation time of last ecdysis (days)
     degree_days::Float64                   # Cumulative physiological thermal units
     is_mating_ready::Bool                  # Reproductive receptivity flag
@@ -466,7 +476,7 @@ default_species_behavior() = SpeciesBehaviorImpl()
 - `stage_size_lower_bound(behavior, stage, sex)`: Lower edge of the carapace-width band (mm) for a stage, saturating at the asymptotic size.
 - `llbm(stage)` / `llbf(stage)`: Male / female lower bound evaluated against `SpeciesBehaviorImpl()`.
 - `get_stage_size(behavior, stage, sex; type=:mid, rng=Random.default_rng())`: Lower (`:lb`), upper (`:ub`), midpoint (`:mid`) or beta-distributed (`:random`) carapace width within the stage band. Convenience methods on the default implementation exist as `get_stage_size(stage, sex; ...)`.
-- `growth_increment(behavior, log_size; sex=0, mat=0, temp=nothing, condition=1.0, rng=Random.default_rng(), growth_quantile=nothing)`: Post-molt natural logarithm $\ln(\text{size}_{t+1})$; `growth_quantile` pins the phenotypic quantile deterministically.
+- `growth_increment(behavior, log_size; sex=0, mat=0, temp=nothing, condition=1.0, rng=Random.default_rng(), growth_quantile=nothing)`: Post-molt natural logarithm $\ln(\text{size}_{t+1})$; `growth_quantile` fixes the standard-normal intercept/slope variate, while the second slope variate, the maturation penalty and the residual remain stochastic.
 - `predict_postgrowth_size(...)`: Linear (unlogged) post-molt size in millimeters.
 - `growth_schedule(behavior)`: Reference table of stage sizes and increments.
 - `maturity(behavior, sex, log_size; temp=nothing, maturity_quantile=nothing, rng=Random.default_rng(), deterministic=false)`: Log-logistic morphometric maturity probability, guarded by the absolute size gate (`species.maturity_size_gate`); convenience `maturity(size; sex=0, params=nothing, ...)` works in raw size.
@@ -540,11 +550,11 @@ Inline predicates for demographic filtering:
 
 ### 6.7 Macro-Ecological Models & Stock Assessment (`src/analysis.jl`)
 
-- `extract_stock_recruitment(model)`: Stock-recruitment pairs from the model's clutch recruitment records (spawners in thousands of eggs, settlement-time recruits, and the density feedback at settlement).
-- `extract_stock_recruitment(agent_df, model_df; lag_days=nothing, window_days=nothing, days_per_year=365.0)`: Annual spawner and lagged-recruit pairs from run outputs; `nothing` lags and windows fall back to the configuration.
+- `extract_stock_recruitment(model)`: Hatch records from the model (spawners in thousands of eggs, stage-1 hatchlings, maternal size and mass, and the density feedback at hatching). Settlement is not attributable to a clutch.
+- `extract_stock_recruitment(agent_df, model_df; lag_days=nothing, window_days=nothing, days_per_year=365.0)`: Annual spawner and lagged settled-recruit pairs from run outputs; `nothing` lags and windows fall back to the configuration. Window deltas are read at the window boundaries from the cumulative counters.
 - `fit_stock_recruitment(spawners, recruits; model_type=:both)`: Fits Beverton-Holt ($R = \frac{\alpha S}{1 + \beta S}$) and/or Ricker ($R = \alpha S e^{-\beta S}$); with `:both`, model selection is by AIC.
 - `summarize_stock_recruitment(sr_df::DataFrame; fits=nothing)`: Prints the stock-recruitment table and, when fits are supplied, the parameter estimates ($R^2$, $\alpha$, $\beta$, $S_{\max}$).
-- `extract_annual_production(agent_df, model_df; dt_year=365.0, frequency_days=dt_year, snapshot_day=274.0)`: Annual time series of totals and survey-snapshot biomass, catches and egg production, plus per-stage columns (`stage_1`, ...) from `ANNUAL_PRODUCTION_SCHEMA` — an empty short run returns the same columns as a populated long one.
+- `extract_annual_production(agent_df, model_df; dt_year=365.0, frequency_days=dt_year, snapshot_day=274.0, recruitment_stage=nothing, male_split_fraction=0.5)`: Annual time series of totals and survey-snapshot biomass, catches and egg production, plus per-stage columns (`stage_1`, ...) from `ANNUAL_PRODUCTION_SCHEMA`; with `recruitment_stage` set, a `recruits_male` column holds the split male abundance at that stage. An empty short run returns the same columns as a populated long one for the same arguments.
 - `resolve_simulation_results_path(path)`: Resolves result collections below `data/results` and rejects paths outside the project.
 - `save_simulation_results(path, agent_df, model_df; dt_year=365.0, frequency_days=dt_year, snapshot_day=274.0, meta=Dict())`: Extracts annual indicators and writes Zstd-compressed `annual_production.parquet` plus `run_metadata.parquet` to a project-local collection; returns its absolute directory.
 - `load_simulation_results(path)`: Loads the annual-production Parquet table from a project-local collection.
@@ -611,7 +621,7 @@ API.
 
 The simulation architecture maintains structural consistency across developmental phases. During the egg and brood phase (Stage 0), embryos are brooded upon the pleopods of mature females, recorded in `Organism.egg_count`. Incubation and seasonal larval emergence (`sample_seasonal_hatch_day`) are parameterized by the site's annual-mean benthic temperature $\bar{T}_{\text{bed}}$ through the Boltzmann-Arrhenius developmental rate factor $r(\bar{T}_{\text{bed}})$ ($E_a = 0.55\text{ eV}$, $T_{\text{ref}} = 3.0^\circ\text{C}$, $Q_{10} \approx 2.34$). Expected maturation duration $\tau_{\text{mat}} = \tau_{\text{base}} / r(\bar{T}_{\text{bed}})$ governs the probability of biennial (2-year) versus annual (1-year) brooding via $p_{\text{biennial}} = \text{clamp}((\tau_{\text{mat}} - 365) / 100, 0, 1)$, while within-season emergence day is drawn via inverse-CDF sampling from a Normal distribution $\mathcal{N}(\mu_{\text{doy}}, \sigma_{\text{hatch}}^2)$ truncated to the spring hatch window $[d_{\text{start}}, d_{\text{end}}] = [1, 120]$ (Jan 1 – Apr 30), with $\mu_{\text{doy}} = \text{clamp}(d_{\text{peak,ref}} / r(\bar{T}_{\text{bed}}), d_{\text{start}} + 10, d_{\text{end}} - 10)$. Eggs remain attached to maternal pleopods until hatching into Zoea I (Stage 1), preserving spring cohort coherence across heterogeneous shelf thermal regimes.
 
-The pelagic larval phase spans Zoea I (Stage 1), Zoea II (Stage 2), and Megalopa (Stage 3). Progression is governed by `intermolt_days_larval` ($[0, 36, 36, 42]$ days) and `degree_days_larval` ($[0, 270, 270, 270]$ Arrhenius physiological degree-days), reflecting empirical larval development (Ouellet and Sainte-Marie 2018, Incze et al. 1987). Larval survival follows a parabolic temperature response centered at $T_{\text{opt}} = 11.0^\circ\text{C}$ ($\sigma = 3.5^\circ\text{C}$). Larvae that exceed 84 days without molting face an escalating over-age mortality hazard.
+The pelagic larval phase spans Zoea I (Stage 1), Zoea II (Stage 2), and Megalopa (Stage 3). Progression is governed by `intermolt_days_larval` ($[0, 36, 36, 42]$ days) and `degree_days_larval` ($[0, 270, 270, 270]$ Arrhenius physiological degree-days), reflecting empirical larval development (Ouellet and Sainte-Marie 2018, Incze et al. 1987). Larval mortality is amplified away from $T_{\text{opt}} = 11.0^\circ\text{C}$ ($\sigma = 3.5^\circ\text{C}$) by the convex hazard multiplier $1 + \tfrac{1}{2}((T - T_{\text{opt}})/\sigma)^2$. Larvae that exceed 84 days without molting face an escalating over-age mortality hazard.
 
 Benthic juvenile cohorts (Stages 4 through 11, corresponding to benthic instars 1 through 8) advance through semi-annual molts for early instars (182.5 days for instars 1 to 4) and annual molts thereafter (365 days for instars 5 and older). These cohorts are tracked collectively as `AggregateGroup` instances through stage 11 (`juvenile_max_stage - 1`), keyed during cohort merging by `(stage, cell_x, cell_y, dd_bin)` in $25^\circ\text{C}\cdot\text{d}$ developmental increments so sub-cohorts hatching at different points in the Jan–Apr window remain developmentally distinct. Instar transitions follow a cumulative Poisson distribution evaluated over accumulated degree-days:
 
@@ -629,11 +639,11 @@ Forage ingestion follows a Holling Type II functional response scaled by assimil
 
 ### 7.3 Maturation, Senescence, and Terminal Molt
 
-Morphometric maturation is governed by log-logistic ogives parameterized by sex-specific median size thresholds ($L_{50,\text{male}} = 91.8$ mm, $L_{50,\text{female}} = 51.6$ mm) and temperature sensitivities ($dL_{50}/dT = -2.0$ mm/$^\circ$C). Maturation probability is evaluated as a continuous daily hazard:
+Morphometric maturation is governed by log-logistic ogives parameterized by sex-specific median size thresholds ($L_{50,\text{male}} = 91.8$ mm, $L_{50,\text{female}} = 51.6$ mm) and temperature sensitivities ($dL_{50}/dT = -2.0$ mm/$^\circ$C). The maturation probability is evaluated once per ecdysis as a Bernoulli draw,
 
-$$h_{\text{mat}} = -\frac{\ln(1 - P_{\text{mat}})}{\text{days\_per\_year}}$$
+$$P_{\text{mat}} = \frac{1}{1 + \exp\!\left(-\beta_{\text{mat}}\left(\ln CW - \ln L_{50}(T)\right)\right)},$$
 
-avoiding artificial step-function artifacts across annual boundaries.
+and reaching the sex's terminal stage forces maturation.
 
 Upon reaching morphometric maturity, individuals undergo their terminal molt; females cease ecdysial growth upon maturity or reaching terminal stage 16, while males cease growth at maturity or stage 19. Adult senescence is restricted strictly to terminally molted individuals and is governed by unfloored post-terminal shell age ($t - t_{\text{terminal}}$) rather than total chronological age, preventing immature crabs from experiencing senescence penalties.
 
@@ -686,11 +696,10 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `use_geodata` | `false` | Switches the run from the synthetic climatology to local environmental fields. | `simulation.jl` |
 | | `domain_lon`, `domain_lat` | `[-65.0, -63.0]`, `[43.0, 45.0]` | Longitude and latitude extents (°) of the local domain. | `simulation.jl` |
 | | `time_range` | `["1993-01-01", "1993-12-31"]` | Calendar range of the simulation window. | `simulation.jl` |
-| | `pelagic_depth` | `15.0` | Depth (m) defining the pelagic (larval) environmental layer. | `simulation.jl` |
 | | `temperature_source` | `"woa23"` | Hydrography product used for bottom and surface temperature fields. | `simulation.jl` |
 | | `temperature_month` | `0` | Month selector for the hydrography extract. | `simulation.jl` |
 | | `bathymetry_source` | `"etopo2022"` | Bathymetry product used for the simulation grid. | `simulation.jl` |
-| | `geodata_input_dir` | `"inputs"` | Project-local cache directory for downloaded inputs. | `simulation.jl` |
+| | `geodata_input_dir` | `"data/inputs"` | Project-local cache directory for downloaded inputs. | `simulation.jl` |
 | | `geodata_store_dir` | `"data/environmental"` | Project-local environmental data directory written by `assimilate_environmental_inputs`. | `simulation.jl`, `assimilation.jl` |
 | **`[organism]`** | `max_stage_male/female` | `19`, `16` | Terminal developmental stage ceilings (instar 16 and 13 + 3 pelagic). | `types.jl`, `organism_dynamics.jl`, `simulation.jl` |
 | | `stage_labels` | Vector | Consistent plot and axis labels across the full life cycle. | `types.jl`, `visualization.jl` |
@@ -708,8 +717,6 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `molt_progress_saturation`| `3.0` | Saturation cap on molt progress ratio ($\text{DD} / \text{DD}_{\text{req}}$). | `organism_dynamics.jl` |
 | | `initial_energy` | `10.0` | Initial energy reserve assigned to newly individuated recruits. | `organism_dynamics.jl`, `simulation.jl` |
 | | `stage_size_sample_a/b` | `2.5`, `2.5` | Shape parameters of symmetric Beta distribution for size within stage bounds. | `organism_dynamics.jl` |
-| | `shell_age_stage_offset` | `180.0` | Days accrued per stage used to infer time since last molt. | `organism_dynamics.jl` |
-| | `shell_age_first_stage` | `6` | Anchor stage for shell age calculation. | `organism_dynamics.jl` |
 | | `shell_condition_days` | `[30, 365, 730, 1277.5]` | Breakpoints in days for shell condition categories (1 to 5). | `organism_dynamics.jl` |
 | | `egg_mass_g`, `egg_size_mm` | `7e-5`, `0.60` | Mass (g) and diameter (mm) of an individual ovum. | `types.jl`, `species.jl`, `simulation.jl` |
 | | `energy_deficit_removal_probability`| `0.75` | Probability of staying in place (not moving) when energy reserves drop into deficit. | `simulation.jl` |
@@ -739,8 +746,8 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `rate_thermal` | `0.05` | Base thermal stress mortality rate ($a^{-1}$) above threshold. | `organism_dynamics.jl` |
 | | `rate_senescence` | `0.05` | Senescence acceleration rate for terminally molted adults ($a^{-1}$). | `organism_dynamics.jl` |
 | | `rate_cannibalism` | `0.05` | Juvenile cannibalism encounter rate ($a^{-1}$). | `organism_dynamics.jl` |
-| | `rate_handling` | `0.05` | Discard handling mortality rate ($a^{-1}$) applied upon legal capture. | `simulation.jl` |
-| | `handling_mortality_days`| `365.0` | Duration window where handling mortality applies. | `simulation.jl` |
+| | `min_harvest_shell_condition` | `1` | Minimum carapace condition eligible for harvest (1–5). | `simulation_step.jl` |
+| | `require_mature_harvest` | `false` | Require morphometric maturity in addition to legal size. | `simulation_step.jl` |
 | | `baseline_trait_sigma` | `0.25` | Inter-individual variability scale for baseline mortality trait quantile. | `organism_dynamics.jl` |
 | | `predation_size_reference/decay`| `5.0`, `0.03`| Size-refuge parameters attenuating predation: $e^{-0.03 (\text{CW} - 5)}$. | `organism_dynamics.jl` |
 | | `soft_shell_duration/decay_days`| `30.0`, `15.0`| Vulnerability duration (days) and exponential decay time post-molt. | `organism_dynamics.jl` |
@@ -768,7 +775,7 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 | | `growth_min_expansion_*`| Immature: 0.12, Mature: 0.06 | Minimum fractional size expansion per molt. | `species.jl` |
 | | `max_size_male/female` | `160.0`, `95.0` | Asymptotic physiological size ceilings. | `species.jl`, `organism_dynamics.jl` |
 | | `size_lb_*` | Anchor, intercept, decay | Empirical lower bounds per stage saturating toward `max_size_*`. | `species.jl` |
-| | `benthic_anchor_stage` | `5.0` | First benthic stage where sex-specific size curves take effect. | `species.jl`, `simulation.jl` |
+| | `benthic_anchor_stage` | `4.0` | First benthic stage where sex-specific size curves take effect. | `species.jl`, `simulation.jl` |
 | | `selectivity_s50/sigma` | `95.0`, `5.0` | Commercial fishery gear selectivity ogive parameters. | `species.jl` |
 | | `mass_alpha/beta_*` | Immature & mature | Length-weight power relationship coefficients ($W = \alpha L^\beta$). | `species.jl` |
 | | `intermolt_days_schedule`| Vector | Minimum intermolt days for benthic stages (182.5d early, 365d late). | `species.jl` |
@@ -808,14 +815,14 @@ Upon reaching morphometric maturity, individuals undergo their terminal molt; fe
 
 ## 8. Deep Logic, Consistency and Correctness Check (2026-10)
 
-> **Status (2026-10-23):** every finding below has been addressed in `src/`, `configs/`
-> and the documentation, and the fixes are covered by the test suite's current
-> baseline. This section is kept as the dated audit record. Three of the audit's own
-> claims were corrected during re-audit: M8 (the damping-ratio row had the standard
-> convention backwards: the code's ρ = λ₁/|λ₂| ≥ 1 is the textbook Caswell 2001 §9.1
-> definition, "larger is faster"), M2 (the denominator is benthic-only and the
-> per-cell rounding is intentional) and M12 (stage-column parity holds on the
-> empty-results path).
+> **Status:** this section is a dated audit record (2026-10-23) and does not
+> describe the current state. Several findings listed as resolved were re-found in
+> the 2026-12 sweep: M14 (`--temp_base`/`--temp_amplitude` were never wired into the
+> CLI parser) and M17 (only the Beverton-Holt `R_max` label was guarded; the Ricker
+> label still rounded `Inf`). M8 was a mis-statement of the damping-ratio convention
+> (the code's ρ = λ₁/|λ₂| ≥ 1 is Caswell 2001 §9.1, "larger is faster"), M2's
+> per-cell rounding is intentional, and M12's stage-column parity holds on the
+> empty-results path.
 
 A full audit of `src/`, `configs/` and `test/` was carried out on 2026-10-22:
 every module was read in full, cross-module call graphs were traced, the
@@ -876,7 +883,7 @@ The verification scripts are kept in `scratch/`:
 scratch/verify_agents.jl    # Agents.jl API: model.properties, GridSpace periodicity
 scratch/verify_claims.jl    # seeding, dt divergence, calendar staleness, the fishery KeyError
 scratch/verify_order.jl     # the agents_first step ordering
-scratch/verify_cli.jl       # the --temp_base / --temp_amplitude alias behaviour
+scratch/verify_cli.jl       # the --temp_base / --temp_amplitude alias behavior
 ```
 
 ### 8.5 Sequence of Audit Resolutions
@@ -893,7 +900,7 @@ The end-to-end research workflow is implemented as a plain script, [`scripts/res
 
 ### 9.1 Configuration and steering
 
-The script loads `configs/snowcrab.toml` through `load_ibm_configuration`, overrides the grid, horizon, temperature and habitat modifiers, no-take proportion, and process toggles, then calls `sync_grid_dimensions!` so grid-derived entries remain consistent. Initial stage abundances are mapped to the aggregate, male, and female cohort vectors through `DashboardShared.map_stage_distribution_to_cohorts`; the no-take proportion partitions the x axis into a protected leftmost fraction and a harvested remainder.
+The script loads `configs/snowcrab.toml` through `load_ibm_configuration`, overrides the grid, horizon, temperature and habitat modifiers, and no-take proportion, then calls `sync_grid_dimensions!` so grid-derived entries remain consistent. Initial abundance comes from the configuration's aggregate and sex-specific cohort vectors (the shipped vectors seed 2000 stage-1 aggregate larvae and no individuated crabs); `DashboardShared.map_stage_distribution_to_cohorts` performs the same mapping for callers that hold a single stage-abundance vector. The no-take proportion partitions the x axis into a protected leftmost fraction and a harvested remainder.
 
 ### 9.2 Area-of-interest environmental lookup
 
@@ -911,9 +918,9 @@ The script exports the dashboard panels to `media/`:
 - *Figure 1b*: empirical distributions of seabed depth, bottom temperature, and realized HSI across grid cells (`plot_dashboard_environmental_distributions`).
 - *Figure 2*: instar stage abundance as paired lollipop stems, split 50/50 for unsexed egg and aggregate stages and by realized counts for individuated stages (`plot_dashboard_stages`).
 - *Figure 3*: normalized Gaussian kernel densities ($h = 3.0\text{ mm}$) of immature and mature size frequencies for both sexes against the legal cut ($L_{\text{legal}}$) (`plot_dashboard_size_density`).
-- *Figure 4*: empirical maturity fractions and legal retention against theoretical single-ecdysis, cumulative, and knife-edge selectivity curves (`plot_dashboard_ogive`).
+- *Figure 4*: empirical maturity fractions and legal retention against theoretical single-ecdysis maturity and logistic selectivity curves (`plot_dashboard_ogive`).
 - *Figure 5*: $\log_{10}$ abundance trajectories for total, mature female, mature male, and legal fishable male components (`plot_dashboard_abundance`).
-- *Figure 6*: fishable biomass and annual catch alongside fitted Schaefer, Deriso-Schnute, and Leslie trajectories (`plot_dashboard_macro`).
+- *Figure 6*: fishable biomass and cumulative catch alongside fitted Schaefer, Deriso-Schnute, and Leslie trajectories (`plot_dashboard_macro`).
 - *Figure 7*: realized spawner-recruit pairs with Ricker and Beverton-Holt recruitment curves (`plot_dashboard_stock_recruitment`).
 
 ### 9.5 Macro-ecological synthesis
@@ -924,10 +931,10 @@ $$B_{t+1} = B_t + r B_t \left(1 - \frac{B_t}{K}\right) - C_t,$$
 
 where $B_t$ is fishable biomass, $r$ the intrinsic growth rate, $K$ the carrying capacity (MSY $= rK/4$ at $B = K/2$), and $C_t$ the catch. The Deriso-Schnute delay-difference model,
 
-$$B_{t+1} = (1 + \rho) s B_t - \rho s^2 B_{t-1} + R(S_{t-k}) - C_t,$$
+$$N_{t+1} = s\left(N_t - C_t\right) + \frac{\alpha N_{t+1-k}}{1 + \beta N_{t+1-k}},$$
 
-adds somatic growth through the Brody coefficient $\rho$ and recruitment lagged by $k$ years after spawning stock $S_{t-k}$. The generalized Leslie (Lefkovitch) projection is $\mathbf{n}_{t+1} = \mathbf{A}\mathbf{n}_t - \mathbf{C}_t$, with $\mathbf{A}$ built from fecundity, stage retention, and growth transitions; the dominant eigenvalue gives the asymptotic rate, and the damping ratio $\rho = \lambda_1 / \lvert\lambda_2\rvert \ge 1$ measures how quickly transients decay. `fit_population_dynamics`, `fit_generalized_leslie_model`, and `compare_macro_models` perform the fits and the three-way comparison, and the corresponding figures are exported when at least three annual periods are available. Derivations and parameter definitions are given in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md).
+estimates annual adult survival $s$, natural mortality $M = -\ln s$, and Beverton-Holt recruitment $(\alpha, \beta)$ from a spawner index lagged by $k$ years. The generalized Leslie (Lefkovitch) projection is $\mathbf{n}_{t+1} = \mathbf{A}\mathbf{n}_t - \mathbf{C}_t$, with $\mathbf{A}$ built from fecundity, stage retention, and growth transitions; the dominant eigenvalue gives the asymptotic rate, and the damping ratio $\rho = \lambda_1 / \lvert\lambda_2\rvert \ge 1$ measures how quickly transients decay. `fit_population_dynamics`, `fit_generalized_leslie_model`, and `compare_macro_models` perform the fits and the three-way comparison, and the corresponding figures are exported when at least three annual periods are available. Derivations and parameter definitions are given in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md).
 
 ### 9.6 Calibration criteria
 
-`evaluate_population_criteria` scores the run against five biological criteria: population persistence above a floor, bounded abundance below carrying capacity, stable size structure, maturity-ogive fidelity (RMSE $\le 0.35$), and growth-schedule fidelity (RMSE $\le 15.0$ mm). A composite loss score summarizes the result, and the script prints the criterion table to the terminal.
+`evaluate_population_criteria` scores the run against five biological criteria: population persistence above a floor, peak abundance below a configured multiple of carrying capacity, stable size structure, maturity-ogive fidelity (RMSE $\le 0.35$), and growth-schedule fidelity (RMSE $\le 15.0$ mm). A composite loss score summarizes the result, and the script prints the criterion table to the terminal.

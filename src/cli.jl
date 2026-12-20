@@ -242,6 +242,12 @@ function parse_cli_args(args::AbstractVector)
                 throw(ArgumentError("Invalid --grid value '$(v_str)': expected two positive integers, e.g. 100,100"))
             end
             config[:grid] = (something(parts[1]), something(parts[2]))
+        elseif k_str == "temp_base"
+            # Legacy alias: the pre-rename name for the temperature offset.
+            config[:temp_offset] = coerce_config_value(Float64, v_str)
+        elseif k_str == "temp_amplitude"
+            # Legacy alias: the pre-rename name for the seasonal multiplier.
+            config[:temp_multiplier] = coerce_config_value(Float64, v_str)
         elseif k_str == "n_agents"
             n_val = tryparse(Int, strip(v_str))
             if n_val === nothing || n_val < 0
@@ -324,7 +330,7 @@ Common parameters (see configs/default.toml for the full list):
   --temp_base=<Float>                      Legacy alias for --temp_offset
   --temp_amplitude=<Float>                 Legacy alias for --temp_multiplier
   --benthic_carrying_capacity=<Float>      Total benthic capacity for the whole model,
-                                           not per cell (default: 12000.0)
+                                           not per cell (default: 6000.0)
   --frequency_days=<Float>                 Output sampling interval (default: 365.0)
   --snapshot_day=<Float>                   Annual survey snapshot day of year (default: 274.0)
   --save=<Bool>                            Write annual indicators under data/results (default: true)
@@ -570,7 +576,8 @@ function run_ibm_cli(args::AbstractVector = ARGS)::Int
             agent_df,
             model_df;
             frequency_days = Float64(config[:frequency_days]),
-            snapshot_day = Float64(config[:snapshot_day])
+            snapshot_day = Float64(config[:snapshot_day]),
+            recruitment_stage = params.species.recruitment_stage
         )
         print_save_step_outputs(df)
         df
@@ -584,7 +591,7 @@ function run_ibm_cli(args::AbstractVector = ARGS)::Int
         save_path = _write_annual_production_collection(
             config[:save_path],
             ann_df;
-            dt_year = 365.0,
+            dt_year = params.simulation.days_per_year,
             frequency_days = Float64(config[:frequency_days]),
             snapshot_day = Float64(config[:snapshot_day]),
             meta = Dict(:seed => config[:seed], :days => config[:days])

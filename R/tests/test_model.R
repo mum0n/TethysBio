@@ -30,6 +30,20 @@ test_hiatt_growth <- function() {
   cap_f <- hiatt_post_growth_cw(90.0, "F", FALSE, 4.0)
   stopifnot(cap_m <= 160.0)
   stopifnot(cap_f <= 95.0)
+
+  # A molt never shrinks a crab at or below the asymptote.
+  for (sz in c(10.0, 40.0, 80.0, 120.0, 150.0)) {
+    stopifnot(hiatt_post_growth_cw(sz, "M", FALSE, 4.0) >= sz)
+  }
+  for (sz in c(10.0, 30.0, 60.0, 90.0)) {
+    stopifnot(hiatt_post_growth_cw(sz, "F", FALSE, 4.0) >= sz)
+  }
+  # Above the asymptote is rejected rather than silently shrunk.
+  rejected <- tryCatch({
+    hiatt_post_growth_cw(100.0, "F", FALSE, 4.0)
+    FALSE
+  }, error = function(e) TRUE)
+  stopifnot(rejected)
   cat("test_hiatt_growth: PASS\n")
 }
 
@@ -51,6 +65,11 @@ test_maturity_probability <- function() {
 test_benthic_capacity_and_measured <- function() {
   k <- benthic_carrying_capacity(6000.0, 50, 1.0)
   stopifnot(k >= 1)
+  stopifnot(is.integer(k))
+  # Below 0.1 km^2 the scalar is used, matching TethysBio; a 1 km^2 domain
+  # derives K from the density.
+  stopifnot(benthic_carrying_capacity(6000.0, 50, 1.0) == 6000L)
+  stopifnot(benthic_carrying_capacity(6000.0, 1000, 1.0) == 6000L)
 
   org_small <- list(size = 20.0, stage = 5, mature = "0")
   org_meas <- list(size = 40.0, stage = 11, mature = "0")
@@ -59,6 +78,8 @@ test_benthic_capacity_and_measured <- function() {
   stopifnot(!is_empirically_measured(org_small))
   stopifnot(is_empirically_measured(org_meas))
   stopifnot(is_empirically_measured(org_mat))
+  # Size alone is not the criterion: a 40 mm stage-5 juvenile is not measured.
+  stopifnot(!is_empirically_measured(list(size = 40.0, stage = 5, mature = "0")))
   cat("test_benthic_capacity_and_measured: PASS\n")
 }
 
@@ -133,6 +154,17 @@ test_extended_r_parity <- function() {
   comp_sum <- c_cap$base + c_cap$predation + c_cap$soft_shell + c_cap$starvation +
     c_cap$thermal + c_cap$senescence + c_cap$cannibalism
   stopifnot(abs(comp_sum - 0.005) < 1e-12)
+
+  # Vector input returns one hazard per size, not one for the largest crab.
+  sizes_vec <- c(40.0, 80.0, 120.0)
+  comps_vec <- mortality_components_r(sizes_vec, temp = 4.0)
+  stopifnot(length(comps_vec$predation) == length(sizes_vec))
+  scalar_pred <- vapply(sizes_vec, function(sz) mortality_components_r(sz, temp = 4.0)$predation, numeric(1))
+  stopifnot(all(abs(comps_vec$predation - scalar_pred) < 1e-12))
+  # Cannibalism scales with the same 10-individual reference as TethysBio.
+  can_low <- mortality_components_r(20.0, density = 10.0, use_cannibalism = TRUE)
+  can_high <- mortality_components_r(20.0, density = 1000.0, use_cannibalism = TRUE)
+  stopifnot(can_high$cannibalism > can_low$cannibalism)
   stopifnot(sample_mortality_cause_r(comps) %in% c("base", "predation", "soft_shell", "starvation", "thermal", "senescence", "cannibalism"))
   stopifnot(shell_condition_r(10.0) == 1L && shell_condition_r(100.0) == 2L && shell_condition_r(1500.0) == 5L)
 
@@ -158,6 +190,9 @@ test_extended_r_parity <- function() {
 
   toml_txt <- export_scenario_toml_r(list(n_crabs = 200, fishing_probability = 0.0))
   stopifnot(grepl("n_crabs = 200", toml_txt))
+  # Keys must be the names TethysBio declares, not R-internal ones.
+  stopifnot(grepl("fishing_probability_daily", toml_txt))
+  stopifnot(grepl("benthic_carrying_capacity_density", toml_txt))
   stopifnot(format_sim_date_r(0) == "0-01-01")
   stopifnot(format_sim_date_r(600) == "1-08-24")
   stopifnot(is.finite(local_crowding_ratio_r(0.5, 0.5)))

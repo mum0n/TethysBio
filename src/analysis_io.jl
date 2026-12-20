@@ -61,7 +61,9 @@ end
 
 """
     save_simulation_results(path, agent_df, model_df; dt_year=365.0,
-                            frequency_days=dt_year, snapshot_day=274.0, meta=Dict())
+                            frequency_days=dt_year, snapshot_day=274.0,
+                            recruitment_stage=nothing, male_split_fraction=0.5,
+                            meta=Dict())
 
 Extract annual production indicators and save them as compressed Parquet tables inside
 TethysBio's `data/results` directory. The collection contains `annual_production.parquet`
@@ -77,6 +79,8 @@ function save_simulation_results(
     dt_year::Real = 365.0,
     frequency_days::Real = dt_year,
     snapshot_day::Union{Nothing, Real} = 274.0,
+    recruitment_stage::Union{Nothing, Int} = nothing,
+    male_split_fraction::Float64 = 0.5,
     meta::AbstractDict = Dict{Symbol, Any}()
 )
     ann_df = extract_annual_production(
@@ -84,7 +88,9 @@ function save_simulation_results(
         model_df;
         dt_year = Float64(dt_year),
         frequency_days = Float64(frequency_days),
-        snapshot_day = isnothing(snapshot_day) ? nothing : Float64(snapshot_day)
+        snapshot_day = isnothing(snapshot_day) ? nothing : Float64(snapshot_day),
+        recruitment_stage = recruitment_stage,
+        male_split_fraction = male_split_fraction
     )
     return _write_annual_production_collection(
         path,
@@ -148,11 +154,21 @@ const ANNUAL_PRODUCTION_SCHEMA = (
 )
 
 """
-    empty_annual_production() → DataFrame
+    empty_annual_production(agent_df = nothing; recruitment_stage = nothing,
+                            male_split_fraction = 0.5) → DataFrame
 
 Zero-row `DataFrame` carrying the full annual production schema.
+
+The per-stage columns are added when `agent_df` carries them, and
+`recruits_male` when a `recruitment_stage` is supplied and the matching stage
+count was collected, so the empty path has the same columns as the populated
+one for the same arguments.
 """
-function empty_annual_production(agent_df = nothing)
+function empty_annual_production(
+    agent_df = nothing;
+    recruitment_stage::Union{Nothing, Int} = nothing,
+    male_split_fraction::Float64 = 0.5
+)
     df = DataFrame(
         [name => Vector{T}() for (name, T) in ANNUAL_PRODUCTION_SCHEMA]
     )
@@ -166,6 +182,10 @@ function empty_annual_production(agent_df = nothing)
             if src_col in propertynames(agent_df)
                 df[!, dst_col] = Float64[]
             end
+        end
+        if recruitment_stage !== nothing &&
+           Symbol("count_stage_$(recruitment_stage)") in propertynames(agent_df)
+            df[!, :recruits_male] = Float64[]
         end
     end
     return df
@@ -234,6 +254,9 @@ genuine day of year for each sample. The choice of regime depends only on
 - `frequency_days::Float64`: Output sampling frequency in days (default: 365.0 = 1 year).
 - `snapshot_day::Union{Nothing, Float64}`: Day of calendar year (1-365) to sample snapshots
   (default: 274.0 = ~1 September).
+- `recruitment_stage::Union{Nothing, Int}`: Biological stage whose male abundance is
+  recorded as `recruits_male`; `nothing` omits the column.
+- `male_split_fraction::Float64`: Male share used to split the pooled stage count.
 
 # Returns
 `DataFrame` with columns:
@@ -256,7 +279,11 @@ genuine day of year for each sample. The choice of regime depends only on
   Identical to `catch_total` in this model, because the fishery removes an animal
   only when it passes the legal-size test.
 - `surplus_production_total::Float64`: Realized production (N_{t+1} - N_t + C_t).
-- `surplus_production_legal::Float64`: Realized legal production.
+  The final sample is `NaN`: production over the last interval needs the next
+  sample and is not estimable.
+- `surplus_production_legal::Float64`: Realized legal production (same convention).
+- `recruits_male::Float64`: Male abundance at `recruitment_stage`, present only when
+  that stage was requested and its count was collected.
 
 The empty and populated paths are both built from `ANNUAL_PRODUCTION_SCHEMA`, so
 a short run returns the same columns as a long one.
@@ -266,10 +293,16 @@ function extract_annual_production(
     model_df::DataFrame;
     dt_year::Float64 = 365.0,
     frequency_days::Float64 = dt_year,
-    snapshot_day::Union{Nothing, Float64} = 274.0
+    snapshot_day::Union{Nothing, Float64} = 274.0,
+    recruitment_stage::Union{Nothing, Int} = nothing,
+    male_split_fraction::Float64 = 0.5
 )
     if isempty(agent_df) || !(:time in propertynames(agent_df))
-        return empty_annual_production(agent_df)
+        return empty_annual_production(
+            agent_df;
+            recruitment_stage = recruitment_stage,
+            male_split_fraction = male_split_fraction
+        )
     end
     t_max = maximum(agent_df.time)
     freq = (frequency_days > 0.0) ? frequency_days : dt_year
@@ -282,7 +315,11 @@ function extract_annual_production(
     n_samples = length(t_targets)
 
     if n_samples < 1
-        return empty_annual_production(agent_df)
+        return empty_annual_production(
+            agent_df;
+            recruitment_stage = recruitment_stage,
+            male_split_fraction = male_split_fraction
+        )
     end
 
     num_col = if :length_stage in propertynames(agent_df)
@@ -477,8 +514,11 @@ function extract_annual_production(
         sp_total[k] = total_n_vec[k + 1] - total_n_vec[k] + catch_vec[k + 1]
         sp_legal[k] = legal_n_vec[k + 1] - legal_n_vec[k] + catch_vec[k + 1]
     end
-    sp_total[n_samples] = sp_total[max(1, n_samples - 1)]
-    sp_legal[n_samples] = sp_legal[max(1, n_samples - 1)]
+    # Production over the final interval cannot be computed: it needs the next
+    # sample. Record it as `NaN` rather than copying the previous interval's value,
+    # which would report a real number that no data support.
+    sp_total[n_samples] = NaN
+    sp_legal[n_samples] = NaN
 
     # Genuine day of year, so this is correct for annual and sub-annual sampling
     # alike. With an annual frequency it is constant at `snapshot_day`.
@@ -528,6 +568,19 @@ function extract_annual_production(
                 push!(stage_vec, Float64(agent_df[idx, src_col]))
             end
             df[!, dst_col] = stage_vec
+        end
+    end
+
+    # Male recruitment index at `recruitment_stage`, used by the delay-difference
+    # fit and the stock-recruitment panel. The per-stage counts pool both sexes,
+    # so they are split with the same allocation applied at individuation.
+    if recruitment_stage !== nothing
+        0.0 <= male_split_fraction <= 1.0 || throw(ArgumentError(
+            "male_split_fraction must be within [0, 1], received: $(male_split_fraction)"))
+        src_col = Symbol("count_stage_$(recruitment_stage)")
+        if src_col in propertynames(agent_df)
+            stage_col = Symbol("stage_$(recruitment_stage + 1)")
+            df[!, :recruits_male] = male_split_fraction .* df[!, stage_col]
         end
     end
 

@@ -13,16 +13,15 @@ library(ABM)
 #' Determine if an organism belongs to the empirically measured size fraction
 #'
 #' Evaluates whether a crab agent belongs to the surveyed benthic size fraction
-#' (Instar 8 and older, carapace width >= 35.0 mm, stage >= 11, or mature).
+#' (stage >= 11, or mature). This mirrors `TethysBio.empirical_measured_abundance`;
+#' a 35 mm size rule was previously applied here as well, which counted young
+#' crabs that the Julia model does not.
 #'
 #' @param org A list or object containing crab attributes (stage, size, mature).
 #' @return Logical scalar indicating if the crab is empirically measured.
 #' @export
 is_empirically_measured <- function(org) {
   if (!is.null(org$stage) && as.numeric(org$stage) >= 11) {
-    return(TRUE)
-  }
-  if (!is.null(org$size) && as.numeric(org$size) >= 35.0) {
     return(TRUE)
   }
   if (!is.null(org$mature) && as.character(org$mature) == "1") {
@@ -41,10 +40,12 @@ is_empirically_measured <- function(org) {
 #' @param density Target density in individuals per km^2 (default 6000.0).
 #' @param grid_size Number of cells along domain dimension (default 50).
 #' @param unit_meters Physical cell length in meters (default 1.0).
+#' @param scalar Optional scalar carrying capacity; returned when it differs
+#'   from `density`, or when the domain is smaller than 0.1 km^2.
 #' @return Integer carrying capacity K (at least 1).
 #' @export
 benthic_carrying_capacity <- function(density = 6000.0, grid_size = 50,
-                                      unit_meters = 1.0) {
+                                      unit_meters = 1.0, scalar = NULL) {
   if (density < 0.0) {
     stop("benthic_carrying_capacity: density must be non-negative.")
   }
@@ -52,7 +53,18 @@ benthic_carrying_capacity <- function(density = 6000.0, grid_size = 50,
     stop("benthic_carrying_capacity: grid_size and unit_meters must be positive.")
   }
   area_km2 <- ((as.numeric(grid_size) * as.numeric(unit_meters)) / 1000.0)^2
-  max(1L, round(as.numeric(density) * area_km2))
+  # Same three-way rule as TethysBio.benthic_carrying_capacity: an explicit
+  # scalar that differs from the density is a direct override, a domain below
+  # 0.1 km^2 uses the scalar (density times such an area is not a usable
+  # population ceiling), and otherwise K = density * area.
+  if (!is.null(scalar) && as.numeric(scalar) != as.numeric(density)) {
+    return(as.integer(max(1L, round(as.numeric(scalar)))))
+  }
+  if (area_km2 < 0.1) {
+    base <- if (is.null(scalar)) as.numeric(density) else as.numeric(scalar)
+    return(as.integer(max(1L, round(base))))
+  }
+  as.integer(max(1L, round(as.numeric(density) * area_km2)))
 }
 
 #' Compute wet mass in kilograms using sex- and maturity-specific allometry
@@ -142,6 +154,14 @@ hiatt_post_growth_cw <- function(cw, sex, is_mature = FALSE, temp = 4.0, conditi
   }
   gamma_t <- -0.004
   t_ref <- 4.0
+  if (cw > max_cw) {
+    # A molt never shrinks a crab. Capping above the asymptote would return a
+    # smaller animal than the input, so an out-of-range size is an error.
+    stop(sprintf(
+      "hiatt_post_growth_cw: cw = %.2f mm exceeds the %s asymptotic size %.1f mm",
+      cw, sex, max_cw
+    ))
+  }
   ln_cw <- log(cw)
   ln_next <- beta0 + beta1 * ln_cw + delta_mat * mat_flag +
     0.05 * (condition - 1.0) + gamma_t * (temp - t_ref)
@@ -717,7 +737,14 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
     to_change_callback = still_in("foraging"),
     changed_callback = function(time, agent) {
       st <- getState(agent)
-      fec <- calculate_fecundity_moncton(st$size, shell_age_years = 1.0)
+      # Shell age since the last molt, not a constant: parity (primiparous vs
+      # multiparous) and the senescence discount are functions of it, so a fixed
+      # 1.0 made both unreachable.
+      last_molt <- as.numeric(st$last_molt_time %||% 0.0)
+      shell_age <- (as.numeric(time) - last_molt) / 365.0
+      if (!is.finite(shell_age)) shell_age <- 1.0
+      shell_age <- max(1.0, shell_age)
+      fec <- calculate_fecundity_moncton(st$size, shell_age_years = shell_age)
       setState(agent, list(egg_count = round(fec)))
     }
   )
@@ -1033,25 +1060,41 @@ mortality_components_r <- function(size_mm, temp = 4.0, density = 0.0, k_cap = 6
                                    local_crowding_ratio = 0.0,
                                    hazard_cap = 1.0) {
   dpy <- 365.0
+  size_v <- as.numeric(size_mm)
   global_fb <- 1.0 + (max(0.0, density) / max(1.0, k_cap)) ^ 2.0
   local_fb <- if (local_crowding_ratio > 1.0) 1.0 + (local_crowding_ratio ^ 2.0) else 1.0
   feedback <- max(global_fb, local_fb)
-  h_base <- (0.08 / dpy) * feedback * dt
-  h_pred <- (0.05 / dpy) * exp(-0.03 * max(0.0, size_mm - 5.0)) * dt
-  h_soft <- if (is_soft_shell && shell_age_days <= 30.0) (0.12 / dpy) * exp(-shell_age_days / 15.0) * dt else 0.0
-  mass_g <- max(0.01, calculate_crab_mass_kg(max(1.0, size_mm), sex, is_mature) * 1000.0)
-  crit_pool <- max(0.5, mass_g * 0.05)
-  h_starve <- if (energy < 0.0) (0.20 / dpy) * (1.0 - exp(energy / crit_pool)) * dt else 0.0
-  h_thermal <- if (use_thermal && temp > 8.0) (0.05 / dpy) * ((temp - 8.0) ^ 1.5) * dt else 0.0
-  h_senesc <- if (use_senescence && is_mature && (shell_age_days / dpy) > 3.0) {
+  # Every component is vectorized over `size_mm`: the previous version applied
+  # `max()` to the size vector, so a vector input returned one hazard for the
+  # largest crab instead of one per crab.
+  n_sz <- length(size_v)
+  h_base <- rep((0.08 / dpy) * feedback * dt, n_sz)
+  h_pred <- (0.05 / dpy) * exp(-0.03 * pmax(0.0, size_v - 5.0)) * dt
+  h_soft <- rep(if (is_soft_shell && shell_age_days <= 30.0) (0.12 / dpy) * exp(-shell_age_days / 15.0) * dt else 0.0, n_sz)
+  mass_g <- vapply(
+    size_v,
+    function(sz) max(0.01, calculate_crab_mass_kg(max(1.0, sz), sex, is_mature) * 1000.0),
+    numeric(1)
+  )
+  crit_pool <- pmax(0.5, mass_g * 0.05)
+  h_starve <- ifelse(energy < 0.0, (0.20 / dpy) * (1.0 - exp(energy / crit_pool)) * dt, 0.0)
+  h_thermal <- rep(if (use_thermal && temp > 8.0) (0.05 / dpy) * ((temp - 8.0) ^ 1.5) * dt else 0.0, n_sz)
+  h_senesc <- rep(if (use_senescence && is_mature && (shell_age_days / dpy) > 3.0) {
     (0.05 / dpy) * exp(0.8 * ((shell_age_days / dpy) - 3.0)) * dt
-  } else 0.0
-  h_cannib <- if (use_cannibalism && size_mm < 35.0) (0.05 / dpy) * min(2.0, max(1.0, density / 1000.0)) * dt else 0.0
-  h_total <- max(0.0, h_base + h_pred + h_soft + h_starve + h_thermal + h_senesc + h_cannib)
-  raw_total <- if (h_total > 0.0) (1.0 - exp(-h_total)) else 0.0
+  } else 0.0, n_sz)
+  # Prey size ceiling and the same density normalisation as the Julia model
+  # (`min(local_density / 10, 2)`); the previous `max(1, density / 1000)` never
+  # fell below one and used a 1000-fold larger reference.
+  h_cannib <- ifelse(
+    use_cannibalism && size_v < 35.0,
+    (0.05 / dpy) * pmin(2.0, pmax(0.0, density / 10.0)) * dt,
+    0.0
+  )
+  h_total <- pmax(0.0, h_base + h_pred + h_soft + h_starve + h_thermal + h_senesc + h_cannib)
+  raw_total <- ifelse(h_total > 0.0, 1.0 - exp(-h_total), 0.0)
   cap <- min(1.0, max(0.0, as.numeric(hazard_cap)))
-  total_prob <- min(cap, raw_total)
-  scale_h <- if (h_total > 0.0) (total_prob / h_total) else 0.0
+  total_prob <- pmin(cap, raw_total)
+  scale_h <- ifelse(h_total > 0.0, total_prob / h_total, 0.0)
   list(
     base = h_base * scale_h,
     predation = h_pred * scale_h,
@@ -1265,6 +1308,15 @@ evaluate_population_criteria_r <- function(history_df, positions_df = NULL, k_ca
 #' Export scenario parameters to a TOML string and optionally write to disk
 #' @export
 export_scenario_toml_r <- function(params, path = NULL) {
+  # Names match TethysBio's declared parameters so the file loads there:
+  # `benthic_carrying_capacity_density` is what the simulator reads (the scalar
+  # is an optional override), and harvest is `fishing_probability_daily` or
+  # `fishing_harvest_rate_annual`, not the R-internal `fishing_probability`.
+  k_density <- as.numeric(params$benthic_carrying_capacity_density %||% 6000.0)
+  k_scalar <- as.numeric(params$benthic_carrying_capacity %||% k_density)
+  p_daily <- as.numeric(params$fishing_probability_daily %||%
+                        params$fishing_probability %||% 0.0)
+  h_annual <- as.numeric(params$fishing_harvest_rate_annual %||% 0.0)
   lines <- c(
     "[simulation]",
     sprintf("n_crabs = %d", as.integer(params$n_crabs %||% 200)),
@@ -1272,10 +1324,12 @@ export_scenario_toml_r <- function(params, path = NULL) {
     "[environment]",
     sprintf("temp_offset = %.4f", as.numeric(params$temp_offset %||% 0.0)),
     sprintf("temp_multiplier = %.4f", as.numeric(params$temp_multiplier %||% 1.0)),
-    sprintf("benthic_carrying_capacity = %.2f", as.numeric(params$benthic_carrying_capacity %||% 6000.0)),
+    sprintf("benthic_carrying_capacity_density = %.2f", k_density),
+    sprintf("benthic_carrying_capacity = %.2f", k_scalar),
     "",
     "[fishery]",
-    sprintf("fishing_probability = %.4f", as.numeric(params$fishing_probability %||% 0.0)),
+    sprintf("fishing_probability_daily = %.4f", p_daily),
+    sprintf("fishing_harvest_rate_annual = %.4f", h_annual),
     sprintf("legal_size_male = %.2f", as.numeric(params$legal_size_male %||% 95.0)),
     sprintf("fishing_season_start = %.1f", as.numeric(params$fishing_season_start %||% 90.0)),
     sprintf("fishing_season_end = %.1f", as.numeric(params$fishing_season_end %||% 150.0)),

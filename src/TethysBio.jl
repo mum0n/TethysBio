@@ -113,7 +113,7 @@ export extract_annual_production, annual_production_targets, empty_annual_produc
 export ANNUAL_PRODUCTION_SCHEMA
 export fit_schaefer, fit_delay_difference, fit_population_dynamics
 export summarize_population_dynamics
-export optimize_model, optimize_blocks, safe_objective, OBJECTIVE_PENALTY, safe_objective
+export optimize_model, optimize_blocks, safe_objective, OBJECTIVE_PENALTY
 export logistic_unit, logit
 export mohn_rho, retrospective_analysis, summarize_retrospective
 export extract_annual_stage_matrix, fit_generalized_leslie_model
@@ -156,8 +156,5 @@ export plot_bottom_temperature_cycle
 export plot_dashboard_spatial, plot_dashboard_abundance, plot_dashboard_stages
 export plot_dashboard_size_density, plot_dashboard_ogive, plot_dashboard_macro
 export plot_dashboard_stock_recruitment, plot_dashboard_environmental_distributions
-export evaluate_bioenergetic_scope, build_cube_hsi_evaluator
-export build_monthly_hsi_matrix, load_hsi_bundle, load_hsi_jld2, reshard_hsi_field
 export TethysBio
-
 end # module TethysBio

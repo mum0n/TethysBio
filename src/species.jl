@@ -141,6 +141,11 @@ Mathematical formulation:
 ```math
 \$\\ln(CW_{t+1}) = \\beta_0 + \\beta_1 \\ln(CW_t) + \\delta_{mat} + \\Delta_{cond} + \\Delta_{temp} + \\epsilon\$
 ```
+
+`growth_quantile` fixes `z1`, the standard normal variate multiplying the
+intercept and slope adjustments. `z2`, the maturation penalty and the allometric
+residual are still drawn, so a fixed quantile does not make the increment
+deterministic.
 """
 function growth_increment(
     behavior::SpeciesBehaviorImpl,
@@ -215,6 +220,11 @@ growth_schedule() = growth_schedule(SpeciesBehaviorImpl())
 Calculate probability of morphometric maturity during molt.
 Individuals below the `maturity_size_gate` species parameter cannot attain
 maturity regardless of the ogive.
+
+`maturity_quantile` reads both `L50` and the slope from the same standard normal
+quantile, so the two are comonotonic: an individual at a high quantile has both a
+larger `L50` and a steeper slope. That is the assumption that accompanies storing
+one maturity quantile per organism.
 """
 function maturity(
     behavior::SpeciesBehaviorImpl,
@@ -1085,14 +1095,17 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
                 model.aggregate_populations.next_group_id += 1
                 push!(model.aggregate_populations.groups, new_group)
             end
-            if haskey(abmproperties(model), :clutch_recruitment_records)
-                push!(abmproperties(model)[:clutch_recruitment_records], (
+            if haskey(abmproperties(model), :clutch_hatch_records)
+                # Hatching releases stage-1 larvae. Settlement at stage 4 happens
+                # months later from an aggregate cohort that carries no clutch
+                # identity, so a clutch record can state hatchlings, not recruits.
+                push!(abmproperties(model)[:clutch_hatch_records], (
                     hatch_time = Float64(org.hatch_day),
                     mother_size = Float64(org.size),
                     mother_mass = Float64(org.mass),
                     egg_count = Int(org.egg_count),
-                    recruits_settled = Int(org.egg_count),
-                    density_feedback = Float64(model.density_feedback)
+                    hatchlings = Int(org.egg_count),
+                    density_feedback = Float64(density_feedback(model))
                 ))
             end
 
