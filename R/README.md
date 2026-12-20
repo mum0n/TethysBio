@@ -36,11 +36,12 @@ Julia implementations.
 
 It is not a verified parity implementation. `tests/test_model.R` exercises the R
 functions against their own formulas and does not compare R output with Julia.
-The ABM also differs structurally from `TethysBio`: mortality is composed from a
-per-event rate rather than the seven stage-indexed hazards, and hatching resets
-the clutch without creating an offspring cohort, so recruitment is not modelled.
-Treat the port as an illustrative implementation of the biology, not as an
-equivalent simulator.
+The ABM also differs structurally from `TethysBio`: mortality is composed from the
+shared hazard components but rolled once per feeding cycle, and offspring created
+at hatching settle through a placeholder clutch scaling
+(`larval_settlement_fraction`) rather than larval cohort development. Treat the
+port as an illustrative implementation of the biology, not as an equivalent
+simulator.
 
 ## Usage
 

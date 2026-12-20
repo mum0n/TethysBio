@@ -30,6 +30,10 @@ export const IBMTogglesSchema = z.object({
   ecdysial_gating: z.boolean().default(true),
   molting: z.boolean().default(true),
   reproduction: z.boolean().default(true),
+  use_degree_days: z.boolean().default(true),
+  use_molting: z.boolean().default(true),
+  use_spermatheca: z.boolean().default(true),
+  use_directed_movement: z.boolean().default(true),
 });
 
 export const IBMSchema = z.object({
@@ -56,6 +60,7 @@ export const EnvironmentSchema = z.object({
   food_availability: z.number().default(1.0),
   benthic_carrying_capacity_density: z.number().default(6000.0),
   benthic_carrying_capacity_exponent: z.number().default(2.0),
+  settlement_dispersal_radius: z.number().default(2),
   habitat_quality_mean: z.number().default(0.5),
   habitat_offset: z.number().default(0.0),
   habitat_multiplier: z.number().default(1.0),
@@ -113,6 +118,14 @@ export const MortalitySchema = z.object({
   benthic_carrying_capacity_exponent: z.number().default(2.0),
   density_gamma: z.number().default(2.0),
   temp_thermal_stress: z.number().default(8.0),
+  aggregate_baseline_hazards: z.array(z.number()).default([0.002, 0.02, 0.02, 0.015, 0.0015]),
+  aggregate_transition_hazard: z.number().default(0.35),
+  larval_overage_hazard: z.number().default(0.05),
+  larval_temp_opt: z.number().default(11.0),
+  larval_temp_sigma: z.number().default(3.5),
+  hazard_cap: z.number().default(1.0),
+  cannibalism_density_reference: z.number().default(10.0),
+  cannibalism_density_cap: z.number().default(2.0),
 });
 
 export const ReproductionSchema = z.object({

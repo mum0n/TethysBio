@@ -316,6 +316,12 @@ fit_schaefer_r <- function(observed, catch = NULL) {
     return(list(r = 0, K = 0, MSY = 0, R2 = 0, rmse = Inf, aic = Inf, predicted = obs))
   }
   c_vec <- if (is.null(catch)) rep(0.0, n) else as.numeric(catch)
+  if (length(c_vec) != n) {
+    stop(sprintf(
+      "fit_schaefer_r: catch has length %d but observed has length %d",
+      length(c_vec), n
+    ))
+  }
   sc <- max(1e-6, mean(obs))
   obs_s <- obs / sc
   c_s <- c_vec / sc
@@ -370,6 +376,12 @@ fit_delay_difference_r <- function(observed, catch = NULL, lag = 1L) {
     return(list(s = 0, M = 0, alpha = 0, beta = 0, R2 = 0, rmse = Inf, aic = Inf, predicted = obs))
   }
   c_vec <- if (is.null(catch)) rep(0.0, n) else as.numeric(catch)
+  if (length(c_vec) != n) {
+    stop(sprintf(
+      "fit_delay_difference_r: catch has length %d but observed has length %d",
+      length(c_vec), n
+    ))
+  }
   sc <- max(1e-6, mean(obs))
   obs_s <- obs / sc
   c_s <- c_vec / sc
@@ -490,9 +502,11 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
     foraging_rate = 0.5,
     resting_rate = 0.3,
     molting_rate = 0.05,
-    mortality_rate = 0.002,
     repro_rate = 0.1,
-    move_step = 0.03,
+    # Placeholder larval survival applied to a clutch at hatching: the R port
+    # has no larval cohort container, so it cannot integrate development and
+    # mortality stage by stage.
+    larval_settlement_fraction = 1e-4,
     # Fishing
     fishing_probability = 0.0,
     fishing_harvest_rate_annual = NULL,
@@ -575,25 +589,32 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
     to_change_callback = still_in("resting"),
     changed_callback = function(time, agent) {
       st <- getState(agent)
-      # Mortality is rolled HERE (once per actual feeding resumption) rather
-      # than through dedicated death transitions: ABM events scheduled on
-      # state entry are never cancelled, so a death *transition* would stack
-      # one Exp event per foraging visit and fire repeatedly. Rolling inside
-      # a guarded callback keeps the hazard exactly at the parameterized rate.
-      q_nat <- 1.0 - exp(-as.numeric(p$mortality_rate) / as.numeric(p$foraging_rate))
-      # Density-dependent crowding on the measured fraction (global + C^0 local B x B)
-      q_crowd <- 0.0
-      loc_r <- local_crowding_ratio_r(st$x, st$y)
-      if (identical(st$measured, "1") && K > 0) {
-        n_meas <- if (is.null(.crab_cache$n_meas)) 0L else .crab_cache$n_meas
-        glob_ratio <- (n_meas / K)^p$benthic_carrying_capacity_exponent
-        loc_ratio <- if (loc_r > 1.0) loc_r^p$benthic_carrying_capacity_exponent else 0.0
-        crowd_ratio <- max(glob_ratio, loc_ratio)
-        if (crowd_ratio > 1.0) {
-          q_crowd <- min(0.8, (crowd_ratio - 1.0) / crowd_ratio)
-        }
-      }
-      if (runif(1) < q_nat || runif(1) < q_crowd) {
+      # One mortality roll per feeding cycle. The components are the same
+      # function the diagnostics and tests use, so the ABM no longer carries a
+      # separate ad-hoc hazard (`mortality_rate`); the roll covers the expected
+      # cycle length, which is the time between two rolls.
+      cycle_days <- 1.0 / max(1e-9, as.numeric(p$foraging_rate)) +
+                    1.0 / max(1e-9, as.numeric(p$resting_rate))
+      days_since_molt <- max(0.0, as.numeric(time) - as.numeric(st$last_molt_time %||% 0.0))
+      n_meas <- if (is.null(.crab_cache$n_meas)) 0L else .crab_cache$n_meas
+      comps <- mortality_components_r(
+        as.numeric(st$size),
+        temp = 4.0,
+        density = as.numeric(n_meas),
+        k_cap = K,
+        is_soft_shell = (days_since_molt <= 30.0),
+        shell_age_days = days_since_molt,
+        energy = as.numeric(st$energy),
+        is_mature = identical(st$mature, "1"),
+        sex = st$sex,
+        dt = cycle_days,
+        use_thermal = isTRUE(p$use_thermal_stress),
+        use_senescence = isTRUE(p$use_senescence),
+        use_cannibalism = isTRUE(p$use_cannibalism),
+        local_crowding_ratio = local_crowding_ratio_r(st$x, st$y),
+        hazard_cap = 1.0
+      )
+      if (runif(1) < comps$total) {
         decrement_local_crowding_r(st$x, st$y, identical(st$measured, "1"))
         setState(agent, list(state = "dead"))
         return()
@@ -605,7 +626,13 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
 
       new_x <- as.numeric(st$x)
       new_y <- as.numeric(st$y)
-      move <- as.numeric(p$move_step)
+      # Normalized step: daily displacement (max_move / days_per_year) as a
+      # fraction of the physical domain width, applied once per feeding event.
+      # `move_step` used to be a raw fraction of the unit domain, which made a
+      # 1000 m cell move 30 km per event while a 1 m cell moved 30 m.
+      move_daily_norm <- (as.numeric(p$max_move_m_per_year) / 365.0) /
+        max(1e-9, as.numeric(p$grid_size) * as.numeric(p$unit_meters))
+      move <- move_daily_norm / max(1e-9, as.numeric(p$foraging_rate))
       if (isTRUE(p$use_movement) && move > 0) {
         dxs <- c(0, move, -move, 0, 0, move, move, -move, -move)
         dys <- c(0, 0, 0, move, -move, move, -move, move, -move)
@@ -621,7 +648,7 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
         new_x <- cxs[pick]
         new_y <- cys[pick]
       }
-      setState(agent, list(energy = new_energy, x = new_x, y = new_y))
+      setState(agent, list(energy = new_energy, x = new_x, y = new_y, age = as.numeric(time)))
     }
   )
 
@@ -673,7 +700,8 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
         mature = new_mature,
         legal = new_legal,
         measured = new_measured,
-        last_molt_time = as.numeric(time)
+        last_molt_time = as.numeric(time),
+        age = as.numeric(time)
       ))
     }
   )
@@ -756,7 +784,36 @@ create_crab_simulation <- function(n_crabs = 50, params = list()) {
     to_change_callback = still_in("reproducing"),
     changed_callback = function(time, agent) {
       st <- getState(agent)
+      eggs <- as.numeric(st$egg_count %||% 0)
       setState(agent, list(egg_count = 0))
+      if (eggs <= 0) return()
+      # Settlement is a placeholder scaling of the clutch (see
+      # `larval_settlement_fraction`), capped by the carrying capacity. The
+      # agents are added through the ABM population, which accepts new agents
+      # mid-run.
+      n_settle <- max(
+        1L,
+        as.integer(round(eggs * as.numeric(p$larval_settlement_fraction %||% 1e-4)))
+      )
+      room <- max(0L, as.integer(K) - as.integer(sim$size))
+      n_settle <- min(n_settle, room)
+      for (k in seq_len(n_settle)) {
+        new_agent <- ABM:::newAgent(list(
+          state = "foraging",
+          energy = p$energy_init,
+          size = max(2.5, as.numeric(p$size_init_min) + as.numeric(p$cw_shift %||% 0.0)),
+          mature = "0",
+          sex = if (runif(1) < 0.5) "M" else "F",
+          x = runif(1),
+          y = runif(1),
+          age = as.numeric(time),
+          last_molt_time = as.numeric(time),
+          egg_count = 0,
+          legal = "0",
+          measured = "0"
+        ))
+        sim$addAgent(new_agent)
+      }
     }
   )
 
@@ -1233,6 +1290,12 @@ mohn_rho_r <- function(peel_vals, full_vals) {
 retrospective_analysis_r <- function(observed, catches = NULL, n_peels = 4L) {
   obs <- as.numeric(observed)
   cat <- if (is.null(catches)) rep(0, length(obs)) else as.numeric(catches)
+  if (length(cat) != length(obs)) {
+    stop(sprintf(
+      "retrospective_analysis_r: catches has length %d but observed has length %d",
+      length(cat), length(obs)
+    ))
+  }
   full <- fit_schaefer_r(obs, cat)
   peels <- numeric(0); refs <- numeric(0)
   for (p in seq_len(n_peels)) {

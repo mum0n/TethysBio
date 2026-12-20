@@ -143,9 +143,9 @@ TethysBio/
     └── test_visualization_gui.jl
 ```
 
-The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the R model functions (it does not compare against Julia output), and `docs/abm_methods.txt` records the `ABM` package API. The port is illustrative rather than a verified parity implementation: its ABM composes mortality differently and does not model recruitment from hatched larvae.
+The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the R model functions (it does not compare against Julia output), and `docs/abm_methods.txt` records the `ABM` package API. The port is illustrative rather than a verified parity implementation: its ABM rolls the shared hazard components once per feeding cycle, and offspring settle through a placeholder clutch scaling rather than larval cohort development.
 
-The `agentsnowcrab/` directory is the browser/Electron port: a Vite/React application under `src/`, whose parameter file is cross-checked against `configs/snowcrab.toml` by `scripts/check_js_parity.jl`. It is likewise a simplified implementation (four pelagic pools rather than quantized aggregate cohorts, and a 9-point movement stencil) rather than an equivalent simulator.
+The `agentsnowcrab/` directory is the browser/Electron port: a Vite/React application under `src/`, whose parameter file is cross-checked against `configs/snowcrab.toml` by `scripts/check_js_parity.jl`. It is likewise a simplified implementation (aggregate cohorts for stages 1–11 with individuation at stage 12, a separate surface-temperature field for pelagic stages, and a 9-point movement stencil) rather than an equivalent simulator.
 
 ### Component Roles
 
@@ -157,7 +157,7 @@ The `agentsnowcrab/` directory is the browser/Electron port: a Vite/React applic
 | [`src/simulation.jl`](src/simulation.jl) | Declares typed `ModelProperties{B<:SpeciesBehavior}`, manages model instantiation (`initialize_model`), environmental field generation, and batch execution (`run_simulation`). |
 | [`src/simulation_step.jl`](src/simulation_step.jl) | Implements $C^0$ bilinear $B \times B$ localized crowding feedback, habitat taxis over the movement neighbourhood with 8-direction inhospitable escape probes, `agent_step!`, and `model_step!`. |
 | [`src/cli.jl`](src/cli.jl) | Resolves the two-layer configuration (baseline `default.toml` plus a run overlay), parses CLI switches into typed parameters, and provides terminal reporting, snapshot telemetry, batch figure export and `julia_main` binary entry points. |
-| [`src/environmental_io.jl`](src/environmental_io.jl) | Loads local Parquet, JLD2, and Zarr environmental stores, resolves bathymetry and monthly hydrography paths, and maps coastline geometries. |
+| [`src/environmental_io.jl`](src/environmental_io.jl) | Loads local Parquet and Zarr environmental stores (legacy JLD2 is rejected explicitly), resolves bathymetry and monthly hydrography paths, and maps coastline geometries. |
 | [`src/assimilation.jl`](src/assimilation.jl) | Assimilates environmental inputs into the package-local store under data/. |
 | [`src/dashboard_shared.jl`](src/dashboard_shared.jl) | Provides shared AOI climatology/bounds helpers, baseline stage distributions, cohort partitioning, and TOML scenario export (`export_scenario_toml`). |
 | [`src/dashboard_widgets.jl`](src/dashboard_widgets.jl) & [`src/dashboard_plots.jl`](src/dashboard_plots.jl) | Standardized HTML/JS widget builders (domain picker, steering sliders, transport bar) and standalone CairoMakie dashboard plot panels for web views. |
@@ -518,7 +518,7 @@ Inline predicates for demographic filtering:
 - `calculate_mortality_probability(org, temp, local_density, current_time; params=IBMParameters(), density_feedback=1.0, on_clamp=nothing)`: Evaluates competing-risks mortality over `params.simulation.dt` ($1 - \exp(-H_{\text{total}} \Delta t)$ partitioned proportionally across causes) from stage-dependent baseline natural mortality, senescence (restricted to terminally molted adults, evaluated on unfloored post-terminal shell age), thermal stress, starvation, and the maximum of global and $C^0$-interpolated local $B \times B$ crowding feedback.
 - `shell_condition(org, current_time; params=IBMParameters())`: Days since the last ecdysis translated into shell-condition categories 1-5 over `organism.shell_condition_days`.
 - `step_aggregate_groups!(model; behavior=get(abmproperties(model), :species_behavior, default_species_behavior()))`: Advances the pre-individuation aggregate cohorts (stages `FIRST_COHORT_STAGE` through `juvenile_max_stage - 1`) through survival, growth and transition hazards, merges cohorts sharing a `(stage, cell_x, cell_y, dd_bin)` developmental quantum ($25^\circ\text{C}\cdot\text{d}$), and individuates the terminal cohort into `Organism` agents at `juvenile_max_stage` with a 1:1 sex split.
-- `organism_disperse!(org, model; rng=abmrng(model))`: Spatial movement across the 9-point Moore stencil gated on `use_movement` / `use_directed_movement`, combining habitat suitability, Gaussian thermal preference, hyperbolic forage saturation, and $C^0$ local crowding escape under softmax selection, with 8-direction longer-range escape probes from inhospitable cells.
+- `organism_disperse!(org, model; rng=abmrng(model))`: Spatial movement over the movement neighbourhood gated on `use_movement` / `use_directed_movement`, combining habitat suitability, Gaussian thermal preference, hyperbolic forage saturation, and $C^0$ local crowding escape under softmax selection, with 8-direction longer-range escape probes from inhospitable cells.
 
 ---
 
@@ -834,7 +834,7 @@ package sources, and the critical findings were reproduced by execution.
 
 **Summary of the audit:** 3 critical, 22 major and 31 minor findings, plus 3
 places where a docstring and the code disagree. The package's biology and
-parameterisation are internally consistent; the defects are concentrated in the
+parameterization are internally consistent; the defects are concentrated in the
 Agents.jl integration boundary, the configuration plumbing, and the statistics
 layer.
 

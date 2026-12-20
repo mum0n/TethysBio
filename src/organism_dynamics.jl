@@ -10,6 +10,11 @@ using Distributions
 using Random
 using LinearAlgebra
 
+# Maximum viable time in a pelagic stage before an escalating over-age hazard
+# applies, and the number of extra days that scales it.
+const LARVAL_MAX_STAGE_DAYS = 84.0
+const LARVAL_OVERAGE_SCALE_DAYS = 10.0
+
 """
     _logistic_safe(x::Real)
 
@@ -643,7 +648,7 @@ Count the total abundance of the empirically measured benthic size fraction
 function empirical_measured_abundance(model)
     total = 0.0
     for org in allagents(model)
-        if org.stage >= 11
+        if org.stage >= EMPIRICALLY_MEASURED_STAGE
             total += 1.0
         end
     end
@@ -1002,7 +1007,7 @@ function mortality_components(
     # Carrying capacity density feedback applies only to the empirically measured
     # size fraction (instars 8 and older, stage >= 11); younger fractions develop
     # without a strict upper limit.
-    feedback = if org.stage >= 11
+    feedback = if org.stage >= EMPIRICALLY_MEASURED_STAGE
         max(1.0, Float64(density_feedback))
     else
         1.0
@@ -1296,8 +1301,9 @@ function step_aggregate_groups!(
 
         # Over-age developmental penalty for pelagic larvae exceeding maximum duration (84 days)
         days_in_stage = max(0.0, model.current_time - grp.last_growth_time)
-        overage_hazard = if is_pelagic && days_in_stage > 84.0
-            params.mortality.larval_overage_hazard * (days_in_stage - 84.0) / 10.0
+        overage_hazard = if is_pelagic && days_in_stage > LARVAL_MAX_STAGE_DAYS
+            params.mortality.larval_overage_hazard *
+            (days_in_stage - LARVAL_MAX_STAGE_DAYS) / LARVAL_OVERAGE_SCALE_DAYS
         else
             0.0
         end

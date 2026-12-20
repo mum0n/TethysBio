@@ -101,6 +101,8 @@ test_simulation_run <- function() {
   stopifnot(alive >= 0 && alive <= 15)
   pos <- crab_agent_positions(sim)
   stopifnot(nrow(pos) == 15)
+  # `age` advances with the simulation clock; it used to stay at zero forever.
+  stopifnot(all(!is.na(pos$age)), max(pos$age) > 0)
   cat("test_simulation_run: PASS\n")
 }
 
@@ -127,6 +129,12 @@ test_fecundity_hsi_and_macro <- function() {
   dd <- fit_delay_difference_r(obs, catches)
   stopifnot(sch$R2 > 0.5 && sch$MSY > 0.0)
   stopifnot(dd$R2 > 0.5 && dd$M > 0.0)
+
+  # A catch vector of the wrong length is rejected, not recycled into NA.
+  stopifnot(tryCatch({ fit_schaefer_r(obs, catches[1:2]); FALSE },
+                     error = function(e) TRUE))
+  stopifnot(tryCatch({ fit_delay_difference_r(obs, catches[1:2]); FALSE },
+                     error = function(e) TRUE))
   cat("test_fecundity_hsi_and_macro: PASS\n")
 }
 

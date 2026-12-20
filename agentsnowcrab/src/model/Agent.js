@@ -401,7 +401,8 @@ export function calculateEnergyChange(agent, T = 4.0, foodAvail = 5.0, env = {},
  * Competing-risks mortality probability matching TethysBio::mortality_components:
  * P_mort = 1 - exp(-sum(h_i) * dt).
  */
-export function mortalityHazards(agent, N_measured, K, T, mo = {}, toggles = {}, dt = 1.0, day = 0.0, localCrowdingRatio = 0.0) {
+export function mortalityHazards(agent, N_measured, K, T, mo = {}, toggles = {}, dt = 1.0, day = 0.0, localCrowdingRatio = 0.0, localDensity = 0.0) {
+  const dpy = mo.days_per_year ?? 365.0;
   const stageRates = mo.baseline_rate_by_stage || BASELINE_STAGE_MORTALITY;
   const st = Math.min(stageRates.length - 1, Math.max(0, agent.stage || 4));
   const traitSigma = mo.baseline_trait_sigma ?? 0.25;
@@ -410,7 +411,7 @@ export function mortalityHazards(agent, N_measured, K, T, mo = {}, toggles = {},
     : 0.0;
   const traitFactor = Math.exp(traitSigma * zMort);
 
-  let base = (stageRates[st] / 365.0) * traitFactor * dt;
+  let base = (stageRates[st] / dpy) * traitFactor * dt;
   if (isEmpiricallyMeasured(agent) && K > 0) {
     const gamma = mo.benthic_carrying_capacity_exponent ?? 2.0;
     const globalFeedback = 1.0 + Math.pow(N_measured / Math.max(K, 1.0), gamma);
@@ -421,38 +422,42 @@ export function mortalityHazards(agent, N_measured, K, T, mo = {}, toggles = {},
   const predRate = mo.rate_predation ?? 0.05;
   const predRef = mo.predation_size_reference ?? 5.0;
   const predDecay = mo.predation_size_decay ?? 0.03;
-  const pred = (predRate / 365.0) * Math.exp(-predDecay * Math.max(0.0, agent.cw - predRef)) * dt;
+  const pred = (predRate / dpy) * Math.exp(-predDecay * Math.max(0.0, agent.cw - predRef)) * dt;
 
   let softShell = 0.0;
   const daysSinceMolt = agent.last_molt_day !== undefined ? Math.max(0.0, day - agent.last_molt_day) : Infinity;
   const softDuration = mo.soft_shell_duration ?? 30.0;
   if (daysSinceMolt <= softDuration) {
     const softTau = Math.max(1.0e-6, mo.soft_shell_decay_days ?? 15.0);
-    softShell = ((mo.rate_soft_shell ?? 0.12) / 365.0) * Math.exp(-daysSinceMolt / softTau) * dt;
+    softShell = ((mo.rate_soft_shell ?? 0.12) / dpy) * Math.exp(-daysSinceMolt / softTau) * dt;
   }
 
   let thermal = 0.0;
   const tStress = mo.temp_thermal_stress ?? 8.0;
   const thermExp = mo.thermal_exponent ?? 1.5;
   if (toggles.thermal_stress !== false && toggles.use_thermal_stress !== false && toggles.use_thermal !== false && T > tStress) {
-    thermal = ((mo.rate_thermal ?? 0.05) / 365.0) * ((T - tStress) ** thermExp) * dt;
+    thermal = ((mo.rate_thermal ?? 0.05) / dpy) * ((T - tStress) ** thermExp) * dt;
   }
 
   let senescence = 0.0;
   const senEnabled = toggles.use_senescence !== false && toggles.senescence !== false && toggles.adult_senescence !== false;
   const senThresh = mo.senescence_age_threshold ?? 3.0;
   const senExpRate = mo.senescence_exp_rate ?? 0.8;
-  const shellAgeYears = (agent.shell_age || 0.0) / 365.0;
+  const shellAgeYears = (agent.shell_age || 0.0) / dpy;
   // A mature crab never molts again, so `mature` is the terminal condition.
   // Requiring the stage ceiling as well excluded every crab that matured early.
   if (senEnabled && agent.mature && shellAgeYears > senThresh) {
-    senescence = (((mo.rate_senescence ?? 0.05) / 365.0) * Math.exp(senExpRate * (shellAgeYears - senThresh))) * dt;
+    senescence = (((mo.rate_senescence ?? 0.05) / dpy) * Math.exp(senExpRate * (shellAgeYears - senThresh))) * dt;
   }
 
   let cannibal = 0.0;
   const cannEnabled = toggles.use_cannibalism ?? toggles.cannibalism ?? false;
   if (cannEnabled && agent.cw < (mo.cannibalism_size_threshold ?? 35.0)) {
-    cannibal = ((mo.rate_cannibalism ?? 0.05) / 365.0) * dt;
+    const densityTerm = Math.min(
+      mo.cannibalism_density_cap ?? 2.0,
+      Math.max(0.0, localDensity / Math.max(1e-9, mo.cannibalism_density_reference ?? 10.0))
+    );
+    cannibal = ((mo.rate_cannibalism ?? 0.05) / dpy) * densityTerm * dt;
   }
 
   let starvation = 0.0;
@@ -460,11 +465,12 @@ export function mortalityHazards(agent, N_measured, K, T, mo = {}, toggles = {},
     const deficit = -(agent.energy_reserve ?? 0.0);
     const massG = Math.max(0.01, biomassKg(agent) * 1000.0);
     const critPool = Math.max(0.5, massG * (mo.starvation_critical_fraction ?? 0.05));
-    starvation = ((mo.rate_starvation ?? 0.2) / 365.0) * (1.0 - Math.exp(-deficit / critPool)) * dt;
+    starvation = ((mo.rate_starvation ?? 0.2) / dpy) * (1.0 - Math.exp(-deficit / critPool)) * dt;
   }
 
   const hTotal = base + pred + softShell + thermal + senescence + cannibal + starvation;
-  return Math.min(1.0, 1.0 - Math.exp(-Math.max(0.0, hTotal)));
+  const cap = Math.min(1.0, Math.max(0.0, mo.hazard_cap ?? 1.0));
+  return Math.min(cap, 1.0 - Math.exp(-Math.max(0.0, hTotal)));
 }
 
 /**
@@ -499,5 +505,12 @@ export function fecundity(agent, rep = {}) {
     ? Math.max(senescenceFloor, 1.0 - (shellAgeYears - senescenceThresh) * senescenceRate)
     : 1.0;
 
-  return Math.max(1000, Math.round(baseEggs * senescenceDiscount));
+  // Log10 residual, as in the Julia parameterization.
+  const errSd = (shellAgeYears <= (rep.primiparous_shell_age_max ?? 2.0))
+    ? (rep.fecundity_primiparous_err ?? 0.090)
+    : (rep.fecundity_multiparous_err ?? 0.145);
+  const residual = agent.rnd ? errSd * agent.rnd() : 0.0;
+  const minimum = rep.minimum_clutch_size ?? 1000;
+
+  return Math.max(minimum, Math.round(baseEggs * senescenceDiscount * (10.0 ** residual)));
 }

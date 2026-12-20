@@ -160,7 +160,7 @@ end
     plot_dashboard_abundance(agent_df; sim_days=0) -> Figure
 
 Render logarithmic population trajectories for Total, Mature Females, Mature Males,
-and Legal Fishable Males matching `ax_ts_n` in the native Makie GUI.
+and Legal Fishable Males, as in the abundance panel of the former Makie GUI.
 """
 function plot_dashboard_abundance(agent_df::DataFrame; sim_days::Real = 0)
     day_i = round(Int, sim_days)
@@ -201,7 +201,7 @@ end
     plot_dashboard_stages(model, params; sim_days=0) -> Figure
 
 Render instar stage abundance lollipop stems (`stem!`), split 50/50 for unsexed
-egg/aggregate stages and by real counts for individuated stages matching `ax_stage` in `gui.jl`.
+egg/aggregate stages and by real counts for individuated stages.
 """
 function plot_dashboard_stages(model, params; sim_days::Real = 0)
     day_i = round(Int, sim_days)
@@ -446,8 +446,7 @@ end
 """
     plot_dashboard_stock_recruitment(annual_df; sim_days=0) -> Figure
 
-Render log10 spawner-recruit pairs with parametric Ricker and Beverton-Holt fitted curves
-matching `ax_sr` and `update_sr_fit!` in `gui.jl`.
+Render log10 spawner-recruit pairs with parametric Ricker and Beverton-Holt fitted curves.
 """
 function plot_dashboard_stock_recruitment(annual_df::DataFrame; sim_days::Real = 0)
     day_i = round(Int, sim_days)

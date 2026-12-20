@@ -27,7 +27,18 @@ import {
   bottomTemperature,
   habitatSuitability,
 } from './Analytics.js';
+import {
+  createCohort,
+  stepAggregateCohorts,
+} from './Cohorts.js';
 import { SCOTIAN_SHELF_GEO } from '../data/scotianShelfGeo.js';
+
+// Uniform integer offset on [-radius, radius], for settlement jitter.
+const randomOffset = (radius) => Math.floor(Math.random() * (2 * radius + 1)) - radius;
+// Fraction of brooded eggs that hatch into stage-1 cohorts per day.
+const BROOD_HATCH_RATE = 0.005;
+// Settlement stops when the individuated population reaches this multiple of K.
+const SETTLEMENT_CAP_FRACTION = 1.5;
 
 const catmullRom = (p0, p1, p2, p3, t) => {
   const t2 = t * t;
@@ -92,12 +103,10 @@ export class Model {
     this.buildEnvironmentalGrid();
 
     this.agents = [];
-    this.pelagicCohorts = {
-      egg: 2000,
-      zoea1: 1000,
-      zoea2: 800,
-      megalopa: 500,
-    };
+    // Pre-individuation animals are developmentally quantized cohorts; eggs are
+    // brooded on females (stage 0) rather than being a cohort.
+    this.cohorts = [];
+    this.broodedEggs = 0;
 
     this.stageCounts = new Array(20).fill(0);
     this.history = [];
@@ -154,6 +163,7 @@ export class Model {
 
     const depthGrid = new Float64Array(nr * nr);
     const tempGrid = new Float64Array(nr * nr);
+    const surfaceGrid = new Float64Array(nr * nr);
     const hsiGrid = new Float64Array(nr * nr);
 
     for (let j = 0; j < nr; j++) {
@@ -170,6 +180,7 @@ export class Model {
         const idx = j * nr + i;
         depthGrid[idx] = z;
         tempGrid[idx] = t;
+        surfaceGrid[idx] = Math.max(0.0, t + 4.0);
         hsiGrid[idx] = s;
       }
     }
@@ -179,13 +190,14 @@ export class Model {
       depth: depthGrid,
       baseTemperature: new Float64Array(tempGrid),
       temperature: tempGrid,
+      surfaceTemperature: surfaceGrid,
       hsi: hsiGrid,
     };
   }
 
   updateEnvironmentalFields(dayOfYear) {
     if (!this.env?.baseTemperature) return;
-    const { depth, baseTemperature, temperature, hsi } = this.env;
+    const { depth, baseTemperature, temperature, surfaceTemperature, hsi } = this.env;
     const phaseDay = this.params.simulation?.temp_seasonal_phase_day ?? 80.0;
     const dpy = this.params.simulation?.days_per_year ?? 365.0;
     const phaseArg = (2.0 * Math.PI * (dayOfYear - phaseDay)) / dpy;
@@ -198,6 +210,10 @@ export class Model {
       const baseAmp = Math.max(0.5, 5.0 * Math.exp(-z / 100.0));
       const t = baseTemperature[k] + baseAmp * tMult * sinPhase;
       temperature[k] = t;
+      // A stratified surface layer: warmer than the bottom, with the
+      // stratification building in summer. The port has no separate WOA
+      // surface field, so this is the analytic analogue of TethysBio's.
+      surfaceTemperature[k] = Math.max(0.0, t + 4.0 + 3.0 * Math.max(0.0, sinPhase));
       const s = habitatSuitability(t, z, this.params.environment);
       hsi[k] = Math.max(0.0, Math.min(1.0, (s + hOff) * hMult));
     }
@@ -211,6 +227,7 @@ export class Model {
     return {
       depth: this.env.depth[idx],
       temperature: this.env.temperature[idx],
+      surfaceTemperature: this.env.surfaceTemperature[idx],
       hsi: this.env.hsi[idx],
     };
   }
@@ -246,20 +263,33 @@ export class Model {
 
     const targetN = Math.max(20, nAgents || 120);
 
-    this.pelagicCohorts = {
-      egg: 2000,
-      zoea1: 1000,
-      zoea2: 800,
-      megalopa: 500,
-    };
-
-    const benthicStages = DEFAULT_STAGE_DISTRIBUTION.slice(4);
-    const weightSum = benthicStages.reduce((a, b) => a + b, 0);
+    this.cohorts = [];
+    this.broodedEggs = 0;
+    const juvMax = this.params.organism?.juvenile_max_stage ?? 12;
     const femMax = this.params.organism?.max_stage_female ?? 16;
+
+    // Stages below the individuation boundary are aggregate cohorts, seeded
+    // from the same stage distribution the individuals used to be.
+    for (let stg = 1; stg < juvMax; stg++) {
+      const abundance = DEFAULT_STAGE_DISTRIBUTION[stg] ?? 0;
+      if (abundance <= 0) continue;
+      const { x, y } = this.sampleHabitablePosition();
+      this.cohorts.push(createCohort({
+        stage: stg,
+        abundance,
+        x,
+        y,
+        ageDays: stg * 90,
+        lastGrowthTime: 0,
+      }));
+    }
+
+    const benthicStages = DEFAULT_STAGE_DISTRIBUTION.slice(juvMax);
+    const weightSum = Math.max(benthicStages.reduce((a, b) => a + b, 0), 1e-9);
 
     let created = 0;
     for (let sIdx = 0; sIdx < benthicStages.length; sIdx++) {
-      const stageId = sIdx + 4;
+      const stageId = sIdx + juvMax;
       const count = Math.max(1, Math.round((benthicStages[sIdx] / weightSum) * targetN));
       // Both sexes occur from the individuation stage to the female ceiling;
       // above it only males exist (males reach stage 19, females 16).
@@ -365,9 +395,11 @@ export class Model {
   }
 
   step(ambientT = null) {
+    const daysPerYear = this.params.simulation?.days_per_year ?? 365.0;
     const g = this.params.growth || {};
     const m = this.params.maturity || {};
-    const mo = this.params.mortality || {};
+    // The mortality helpers state rates per year and need the model's calendar.
+    const mo = { ...(this.params.mortality || {}), days_per_year: daysPerYear };
     const rep = this.params.reproduction || {};
     const fishery = this.params.fishery || {};
     const ibm = this.params.ibm || {};
@@ -375,41 +407,60 @@ export class Model {
     const K = this.getCarryingCapacity();
     const nMeasured = this.agents.filter((a) => a.alive && isEmpiricallyMeasured(a)).length;
 
-    // 1. Advance pelagic larval cohorts
-    const z1Hatch = this.pelagicCohorts.egg * 0.005;
-    this.pelagicCohorts.egg = Math.max(0, this.pelagicCohorts.egg - z1Hatch);
+    const dt = this.params.simulation?.dt ?? 1.0;
 
-    const z1ToZ2 = this.pelagicCohorts.zoea1 * 0.025;
-    this.pelagicCohorts.zoea1 = Math.max(0, this.pelagicCohorts.zoea1 * 0.985 + z1Hatch - z1ToZ2);
+    // 1. Brooded eggs hatch into stage-1 cohorts, and the aggregate cohorts
+    //    advance (mortality, degree-days, Poisson transition, merging).
+    const hatched = this.broodedEggs * BROOD_HATCH_RATE * dt;
+    this.broodedEggs = Math.max(0.0, this.broodedEggs - hatched);
+    if (hatched >= 0.5) {
+      const { x, y } = this.sampleHabitablePosition();
+      this.cohorts.push(createCohort({
+        stage: 1,
+        abundance: hatched,
+        x,
+        y,
+        lastGrowthTime: this.day,
+      }));
+    }
+    const larvalCount = this.params.organism?.intermolt_days_larval?.length ?? 4;
+    const cohortResult = stepAggregateCohorts(this.cohorts, {
+      // Pelagic stages live in the upper water column and see the surface field.
+      tempAt: (x, y, stage) => {
+        const cell = this.getEnvAt(x, y);
+        return stage < larvalCount ? cell.surfaceTemperature : cell.temperature;
+      },
+      dt,
+      day: this.day,
+      params: this.params,
+    });
+    this.cohorts = cohortResult.groups;
 
-    const z2ToMeg = this.pelagicCohorts.zoea2 * 0.03;
-    this.pelagicCohorts.zoea2 = Math.max(0, this.pelagicCohorts.zoea2 * 0.985 + z1ToZ2 - z2ToMeg);
-
-    const settlement = this.pelagicCohorts.megalopa * 0.04;
-    this.pelagicCohorts.megalopa = Math.max(0, this.pelagicCohorts.megalopa * 0.98 + z2ToMeg - settlement);
-
-    const recruits = Math.min(5, Math.floor(settlement * 0.01));
-    for (let r = 0; r < recruits; r++) {
-      if (this.agents.length < K * 1.5) {
-        const { x, y } = this.sampleHabitablePosition();
+    const juvMax = this.params.organism?.juvenile_max_stage ?? 12;
+    const settlementRadius = this.params.environment?.settlement_dispersal_radius ?? 2;
+    const maleSplit = this.params.leslie?.male_split_fraction ?? 0.5;
+    for (const s of cohortResult.settled) {
+      for (let k = 0; k < Math.round(s.abundance); k++) {
+        if (this.agents.length >= K * SETTLEMENT_CAP_FRACTION) break;
+        const x = Math.max(0, Math.min(this.gridSize - 1, s.x + randomOffset(settlementRadius)));
+        const y = Math.max(0, Math.min(this.gridSize - 1, s.y + randomOffset(settlementRadius)));
+        const sex = Math.random() < maleSplit ? 'male' : 'female';
         const newId = this.agents.length + this.births;
-        this.agents.push(createAgent(newId, x, y, this.seed + newId, 4));
+        this.agents.push(createAgent(newId, x, y, this.seed + newId, juvMax, sex));
         this.births += 1;
       }
     }
 
-    // 2. Iterate over benthic agents
+    // 2. Iterate over individuated agents
     const survivors = [];
-    const dt = this.params.simulation?.dt ?? 1.0;
     const legalThreshold = fishery.legal_size_male ?? fishery.legal_size_mm ?? 95.0;
     const fStart = fishery.fishing_season_start ?? 90;
     const fEnd = fishery.fishing_season_end ?? 150;
-    const seasonDays = fStart <= fEnd ? (fEnd - fStart + 1) : ((365 - fStart + 1) + fEnd);
+    const seasonDays = fStart <= fEnd ? (fEnd - fStart + 1) : ((daysPerYear - fStart + 1) + fEnd);
     const annualHarvestRate = fishery.fishing_harvest_rate_annual;
     const fDailyHazard = annualHarvestRate !== undefined
       ? -Math.log(1.0 - Math.min(0.999999, Math.max(0.0, annualHarvestRate))) / Math.max(1, seasonDays)
       : -Math.log(1.0 - Math.min(0.999999, Math.max(0.0, fishery.fishing_probability_daily ?? 0.0)));
-    const daysPerYear = this.params.simulation?.days_per_year ?? 365.0;
     // 0-based, matching the molt and mating windows and TethysBio's clock.
     const dayOfYear = ((this.day % daysPerYear) + daysPerYear) % daysPerYear;
     this.updateEnvironmentalFields(dayOfYear);
@@ -421,6 +472,26 @@ export class Model {
     const stepSize = Math.max(0, ((maxMovePerYear / daysPerYear) * dt) / unitMeters);
     const kDenParam = this.params.environment?.benthic_carrying_capacity_density ?? 6000.0;
     this.buildLocalCrowdingGrid(kDenParam, unitMeters);
+
+    // Local conspecific density for cannibalism is an O(N^2) Moore-neighbour
+    // count, computed only when the process is enabled.
+    const cannibalismOn = toggles.use_cannibalism === true || toggles.cannibalism === true;
+    let localDensities = null;
+    if (cannibalismOn) {
+      localDensities = new Array(this.agents.length).fill(0);
+      for (let i = 0; i < this.agents.length; i++) {
+        const a = this.agents[i];
+        if (!a.alive) continue;
+        for (let j = 0; j < this.agents.length; j++) {
+          if (i === j) continue;
+          const b = this.agents[j];
+          if (!b.alive) continue;
+          if (Math.abs(b.x - a.x) <= 1 && Math.abs(b.y - a.y) <= 1) {
+            localDensities[i] += 1;
+          }
+        }
+      }
+    }
 
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
@@ -657,7 +728,8 @@ export class Model {
 
       // Natural mortality (including localized B x B crowding feedback)
       const localCrowd = this.getLocalCrowding(a.x, a.y);
-      const haz = mortalityHazards(a, nMeasured, K, cellT, mo, toggles, dt, this.day, localCrowd);
+      const haz = mortalityHazards(a, nMeasured, K, cellT, mo, toggles, dt, this.day, localCrowd,
+        localDensities === null ? 0.0 : localDensities[i]);
       if (Math.random() < haz) {
         this.decrementLocalCrowding(a);
         a.alive = false;
@@ -697,7 +769,7 @@ export class Model {
         const inMatingWindow = dayOfYear >= matingStart && dayOfYear <= matingEnd;
         if (inMatingWindow && Math.floor(dayOfYear) === Math.floor(matingStart)) {
           a.eggs = fecundity(a, rep);
-          this.pelagicCohorts.egg += a.eggs;
+          this.broodedEggs += a.eggs;
           this.eggsSpawnedTotal = (this.eggsSpawnedTotal || 0) + a.eggs;
         }
       }
@@ -731,16 +803,18 @@ export class Model {
     const matureFemales = females.filter((a) => a.mature);
     const matureMales = males.filter((a) => a.mature);
 
-    this.stageCounts = new Array(20).fill(0);
-    this.stageCounts[0] = Math.round(this.pelagicCohorts.egg);
-    this.stageCounts[1] = Math.round(this.pelagicCohorts.zoea1);
-    this.stageCounts[2] = Math.round(this.pelagicCohorts.zoea2);
-    this.stageCounts[3] = Math.round(this.pelagicCohorts.megalopa);
-
+    const stageFloat = new Array(20).fill(0.0);
+    stageFloat[0] = this.broodedEggs;
+    for (const g of this.cohorts) {
+      const st = Math.min(19, Math.max(1, Math.round(g.stage)));
+      stageFloat[st] += g.abundance;
+    }
     for (let i = 0; i < alive.length; i++) {
       const st = Math.min(19, Math.max(4, alive[i].stage || 4));
-      this.stageCounts[st] += 1;
+      stageFloat[st] += 1.0;
     }
+    this.stageCounts = stageFloat.map((v) => Math.round(v));
+    const aggregateAbundance = this.cohorts.reduce((sum, g) => sum + g.abundance, 0.0);
 
     const meanCW = alive.length
       ? alive.reduce((s, a) => s + a.cw, 0) / alive.length
@@ -752,6 +826,7 @@ export class Model {
     const recordPoint = {
       day: this.day,
       total: alive.length,
+      aggregate_total: aggregateAbundance,
       males: males.length,
       females: females.length,
       legal: legalMales.length,
@@ -808,6 +883,7 @@ export class Model {
     return {
       day: this.day,
       total: last.total || 0,
+      aggregate_total: last.aggregate_total || 0,
       males: last.males || 0,
       females: last.females || 0,
       legal: last.legal || 0,

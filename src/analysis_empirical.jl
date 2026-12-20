@@ -229,8 +229,8 @@ function _fit_irls_logistic(
         end
         theta = damping .* theta .+ damping .* theta_next
     end
-slope = theta[2]
-l50 = exp(-theta[1] / slope)
+    slope = theta[2]
+    l50 = exp(-theta[1] / slope)
     temp_coef = (p_dim == 3) ? theta[3] : -0.05
     mean_y = mean(y_vec)
     p_mean = min(max(mean_y, 1e-6), 1.0 - 1e-6)

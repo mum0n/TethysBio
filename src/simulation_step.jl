@@ -16,7 +16,7 @@ function refresh_local_crowding!(model)
     nby = max(1, cld(ny, B))
     counts = zeros(Float64, nbx, nby)
     for org in allagents(model)
-        (org.stage >= 11 || org.is_mature) || continue
+        (org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature) || continue
         tx = clamp(fld(org.pos[1] - 1, B) + 1, 1, nbx)
         ty = clamp(fld(org.pos[2] - 1, B) + 1, 1, nby)
         counts[tx, ty] += 1.0
@@ -32,7 +32,7 @@ function refresh_local_crowding!(model)
 end
 
 function decrement_local_crowding!(org::Organism, model)
-    (org.stage >= 11 || org.is_mature) || return nothing
+    (org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature) || return nothing
     props = abmproperties(model)
     ratios = get(props, :crowding_ratios, nothing)
     ratios === nothing && return nothing
@@ -68,7 +68,7 @@ function local_crowding_ratio(pos::Tuple{Int, Int}, model)::Float64
 end
 
 function local_crowding_feedback(org::Organism, model)::Float64
-    (org.stage >= 11 || org.is_mature) || return 1.0
+    (org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature) || return 1.0
     r = local_crowding_ratio(org.pos, model)
     r > 1.0 || return 1.0
     return 1.0 + r^model.params.environment.benthic_carrying_capacity_exponent
@@ -476,7 +476,7 @@ function model_step!(model)
 
     if has_monthly
         # Monthly dynamic hydrographic sequence with linear interpolation between month midpoints
-        # Midpoint of month m is (m - 0.5) * 365 / 12
+        # Midpoint of month m is (m - 0.5) * days_per_year / 12
         month_frac = (day_of_year / sim.days_per_year) * 12.0
         m1 = mod(floor(Int, month_frac - 0.5), 12) + 1
         m2 = mod(m1, 12) + 1

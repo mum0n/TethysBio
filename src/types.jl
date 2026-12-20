@@ -9,6 +9,16 @@ using Agents
 @enum Sex male female undifferentiated
 
 """
+    EMPIRICALLY_MEASURED_STAGE
+
+First developmental stage of the empirically measured benthic size fraction:
+benthic instar 8, which is model stage 11 (stage 0 is the brooded egg and stages
+1-3 are pelagic). Survey gear measures this fraction and older, so the carrying
+capacity feedback applies from here upward, or to any mature individual.
+"""
+const EMPIRICALLY_MEASURED_STAGE = 11
+
+"""
     AggregateGroup
 Represents an aggregate cohort group for pre-individuated life stages (stage 1
 through `juvenile_max_stage - 1`). Sex ratio is assumed 1:1 (undifferentiated)
@@ -626,7 +636,7 @@ Base.@kwdef struct OrganismParams
     #
     # These are the model's developmental stage numbers: stage 0 is brooded eggs,
     # stages 1-3 are the three pelagic sub-stages (zoea1, zoea2, megalopa), and
-    # stage 4 is benthic instar I. `gui.jl` maps these via `cohort_stage_label`.
+    # stage 4 is benthic instar I. The dashboard maps these via `cohort_stage_label`.
     #
     # The species stage tables stop at 12, which bounds the Leslie projection, not
     # the animals: individuals molt on past it and their sizes keep growing along
@@ -698,7 +708,7 @@ Base.@kwdef struct OrganismParams
     # Size (mm) at or above which an individual is treated as past the juvenile
     # phase for allometry and for display, even if it never matured. This
     # replaces a hardcoded stage threshold that was specific to one species.
-        adult_size_threshold::Float64 = 68.0
+    adult_size_threshold::Float64 = 68.0
     # --- Trait heterogeneity ---
     #
     # Bounds of the quantile drawn for each individual's four traits — growth,
@@ -774,7 +784,7 @@ Base.@kwdef struct MortalityParams
     # `days_per_year` under `[simulation]` (a leap-year calendar, say) was
     # silently configuring mortality instead while the temperature field stayed
     # where they put it. One calendar, one field.
-        # Background natural mortality by stage, annual, indexed by stage like the
+    # Background natural mortality by stage, annual, indexed by stage like the
     # ecdysis schedules and clamped at the last entry.
     #
     # This replaces a single rate plus a binary juvenile multiplier, which gave

@@ -118,7 +118,7 @@ end
 
 function dashboard_steering_document(config::AbstractDict)
     defaults = flattened_dashboard_config(config)
-    years = max(1, ceil(Int, get(defaults, :days, 730) / 365))
+    years = max(1, ceil(Int, get(defaults, :days, 730) / get(defaults, :days_per_year, 365.0)))
     steering_widget = TETHYSBIO.parameter_steering_sliders_widget(
         default_interval = 10, default_years = years,
         defaults = defaults, standalone = true
@@ -539,7 +539,11 @@ function apply_browser_message!(state::DashboardState, message, status, images)
             update_control_values!(state, payload)
             status_text = string(get(payload, "sim_status", "stopped"))
             target_day = round(Int, Float64(get(payload, "current_day", state.current_day)))
-            state.horizon_days = max(1, round(Int, Float64(get(payload, "sim_years", 2)) * 365))
+            state.horizon_days = max(
+                1,
+                round(Int, Float64(get(payload, "sim_years", 2)) *
+                      Float64(get(state.config, :days_per_year, 365.0)))
+            )
             state.update_interval = max(1, round(Int, Float64(get(payload, "update_interval", 10))))
             day = advance_to_day!(state, target_day)
             updated = render_dashboard_images(state; sim_status = status_text)
@@ -716,7 +720,7 @@ function dashboard_app(config::AbstractDict)
                 ),
                 Bonito.DOM.label(
                     Bonito.DOM.span("Duration (y): ", style = "font-size: 12px; font-weight: 600; color: #475569;"),
-                    Bonito.DOM.input(type = "number", id = "transport-years", value = "$(round(Int, state.horizon_days / 365))", min = "1", max = "100",
+                    Bonito.DOM.input(type = "number", id = "transport-years", value = "$(round(Int, state.horizon_days / Float64(get(state.config, :days_per_year, 365.0))))", min = "1", max = "100",
                         style = "width: 48px; padding: 4px 6px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 4px; font-family: monospace; text-align: right;"),
                     title = "Total simulation horizon in years (365 days/year; 1–100 years). Continuous runs stop automatically upon reaching this horizon.",
                     style = "display: flex; align-items: center; gap: 4px; cursor: help;"
@@ -835,6 +839,7 @@ function dashboard_app(config::AbstractDict)
                 var simTimer = null;
                 var simCurrentDay = 0;
                 var currentGridDim = { nx: $(state.config[:grid][1]), ny: $(state.config[:grid][2]) };
+                var daysPerYear = $(Float64(get(state.config, :days_per_year, 365.0)));
 
                 window.addEventListener('message', function(ev) {
                     if (ev.data && ev.data.type === 'iframe_height' && ev.data.id === 'aoi_controls_frame') {
@@ -895,7 +900,7 @@ function dashboard_app(config::AbstractDict)
                     if (simRunning) return;
                     simRunning = true;
                     var p = getTransportParams();
-                    var maxDays = Math.round(p.years * 365);
+                    var maxDays = Math.round(p.years * daysPerYear);
                     if (simCurrentDay >= maxDays) {
                         if (simTimer) { clearInterval(simTimer); simTimer = null; }
                         notifyTransport('completed', simCurrentDay);
@@ -909,7 +914,7 @@ function dashboard_app(config::AbstractDict)
 
                 function sendTransportCmd(cmd) {
                     var p = getTransportParams();
-                    var maxDays = Math.round(p.years * 365);
+                    var maxDays = Math.round(p.years * daysPerYear);
                     if (cmd === 'start') {
                         if (simCurrentDay >= maxDays) simCurrentDay = 0;
                         if (simTimer) clearInterval(simTimer);

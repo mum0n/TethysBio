@@ -46,7 +46,7 @@ export LifeStage, Sex, zoea, megalopa, juvenile, adult, egg
 export male, female, undifferentiated
 export Organism, IBMParameters, ProcessToggles
 export SpeciesBehavior, SpeciesBehaviorImpl, SpeciesParams, default_species_behavior
-export FIRST_COHORT_STAGE, larval_stage_count, shell_age, shell_age_years, stage_at_maturity_fraction
+export FIRST_COHORT_STAGE, EMPIRICALLY_MEASURED_STAGE, larval_stage_count, shell_age, shell_age_years, stage_at_maturity_fraction
 export PhenologyParams, MortalityParams, EnvironmentParams, LeslieParams
 export CriteriaParams
 export OrganismParams, ProcessToggles, SimulationParams, FisheryParams, OutputParams

@@ -2,9 +2,10 @@
 
 Browser/Electron port of the TethysBio snow crab IBM, vendored at
 `TethysBio/agentsnowcrab/`. It is a simplified implementation of the same
-biology, not an equivalent simulator: pre-recruit stages are four pelagic pools
-rather than developmentally quantized aggregate cohorts, and movement evaluates
-a 9-point stencil rather than the full movement neighbourhood.
+biology, not an equivalent simulator. Pre-recruit stages 1–11 are developmentally
+quantized aggregate cohorts that individuate at stage 12, with a separate surface
+temperature field for pelagic stages; movement still evaluates a 9-point stencil
+rather than the full movement neighbourhood.
 
 A hosted build of an earlier version is at https://mum0n.github.io/agentsnowcrab/.
 
