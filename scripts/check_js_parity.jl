@@ -9,7 +9,7 @@ Verify parameter parity between `TethysBio/configs/snowcrab.toml` and
 using TOML
 
 const TETHYS_TOML = normpath(joinpath(@__DIR__, "..", "configs", "snowcrab.toml"))
-const JS_PARAMS = normpath(joinpath(@__DIR__, "..", "..", "agentsnowcrab", "src", "config", "parameters.js"))
+const JS_PARAMS = normpath(joinpath(@__DIR__, "..", "agentsnowcrab", "src", "config", "parameters.js"))
 
 function flatten_toml(d::AbstractDict, out = Dict{String, Any}())
     for (k, v) in d

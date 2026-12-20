@@ -92,6 +92,7 @@ TethysBio/
 ├── media/                    # Hand-drawn and generated figures (PNG)
 ├── data/                     # Environmental stores and companion datasets (.dat)
 ├── R/                        # R port of the model and Shiny dashboard (agentcrabr)
+├── agentsnowcrab/            # React/Electron browser port of the IBM
 ├── src/
 │   ├── TethysBio.jl                  # Module definition, includes, and exported public APIs
 │   ├── types.jl                      # Core type system: Organism, StageDefinition, IBMParameters
@@ -143,6 +144,8 @@ TethysBio/
 ```
 
 The `R/` directory contains the R port (`agentcrabr`): `R/model.R` mirrors the biological rules and analysis helpers, `inst/app/app.R` is the Shiny dashboard, `tests/test_model.R` covers the R model functions (it does not compare against Julia output), and `docs/abm_methods.txt` records the `ABM` package API. The port is illustrative rather than a verified parity implementation: its ABM composes mortality differently and does not model recruitment from hatched larvae.
+
+The `agentsnowcrab/` directory is the browser/Electron port: a Vite/React application under `src/`, whose parameter file is cross-checked against `configs/snowcrab.toml` by `scripts/check_js_parity.jl`. It is likewise a simplified implementation (four pelagic pools rather than quantized aggregate cohorts, and a 9-point movement stencil) rather than an equivalent simulator.
 
 ### Component Roles
 

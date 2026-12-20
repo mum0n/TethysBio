@@ -42,6 +42,7 @@ TethysBio/
 ├── media/                              # hand-drawn and generated figures (PNG)
 ├── data/                               # environmental stores and companion datasets
 ├── R/                                  # R port of the model and Shiny dashboard (agentcrabr)
+├── agentsnowcrab/                      # React/Electron browser port of the IBM
 ├── configs/
 │   ├── default.toml                    # baseline parameter struct defaults
 │   └── snowcrab.toml                   # snow crab empirical calibration and operating scale

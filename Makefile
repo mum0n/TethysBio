@@ -7,12 +7,19 @@
 #   make html       build standalone HTML versions
 #   make docx       build Word versions
 #   make epub       build EPUB versions
+#   make agentsnowcrab          build the standalone browser dashboard
+#   make agentsnowcrab-publish  publish it under agentsnowcrab/ on gh-pages
+#   make r-dashboard            launch the R Shiny dashboard
+#   make julia-dashboard        launch the Julia/Bonito web dashboard
 #   make view       open TethysBio.pdf
 #   make clean      remove LaTeX and pandoc intermediates
 #
 # Requirements: pandoc, and a LaTeX installation providing pdflatex (for the
 # PDF target). Figure generation additionally needs Julia with the plotting
-# dependencies (CairoMakie, JSON, NCDatasets) and writes into media/.
+# dependencies (CairoMakie, JSON, NCDatasets) and writes into media/. The
+# agentsnowcrab dashboard needs Node.js/npm, and publishing needs git access to
+# the gh-pages branch of the origin remote. The R dashboard needs R with shiny;
+# the Julia dashboard needs the project environment.
 # =============================================================================
 
 PAPERS      = TethysBio snowcrab_ibm_research_paper
@@ -37,7 +44,7 @@ PANDOC_COMMON = --from=markdown+tex_math_dollars+tex_math_single_backslash --cit
 PANDOC_PDF    = $(PANDOC_COMMON) --standalone --pdf-engine=$(PDFENGINE)
 PANDOC_HTML   = $(PANDOC_COMMON) --standalone --to=html5 --mathjax --embed-resources
 
-.PHONY: all figures pdf html docx epub view clean
+.PHONY: all figures pdf html docx epub agentsnowcrab agentsnowcrab-publish r-dashboard julia-dashboard view clean
 
 all: pdf
 
@@ -65,6 +72,58 @@ $(DOCXS): %.docx: %.md $(BIB)
 
 $(EPUBS): %.epub: %.md $(BIB)
 	$(PANDOC) $< $(PANDOC_COMMON) --to=epub --toc --output=$@
+
+# =============================================================================
+# agentsnowcrab browser dashboard
+# =============================================================================
+
+AGENTSNOWCRAB_DIR  = agentsnowcrab
+AGENTSNOWCRAB_HTML = $(AGENTSNOWCRAB_DIR)/index.html
+GH_PAGES_BRANCH   ?= gh-pages
+GH_PAGES_REMOTE   ?= origin
+GH_PAGES_DIR      ?= .gh-pages
+
+# Build the standalone HTML bundle. `npm install` runs only when the dependency
+# directory is absent; `npm run build` regenerates dist/ and the root index.html.
+agentsnowcrab:
+	cd $(AGENTSNOWCRAB_DIR) && { test -d node_modules || npm install; } && npm run build
+
+# Publish the standalone bundle to `gh-pages` under `agentsnowcrab/`, through a
+# scratch worktree so the main working tree never leaves its current branch. The
+# branch is created as an orphan on first use and then updated in place.
+agentsnowcrab-publish: agentsnowcrab
+	@if git ls-remote --exit-code --heads $(GH_PAGES_REMOTE) $(GH_PAGES_BRANCH) >/dev/null 2>&1; then \
+	  git fetch $(GH_PAGES_REMOTE) $(GH_PAGES_BRANCH); \
+	  rm -rf $(GH_PAGES_DIR); git worktree prune; \
+	  git worktree add --force --detach $(GH_PAGES_DIR) $(GH_PAGES_REMOTE)/$(GH_PAGES_BRANCH); \
+	else \
+	  echo "Creating orphan $(GH_PAGES_BRANCH) branch"; \
+	  rm -rf $(GH_PAGES_DIR); git worktree prune; \
+	  git worktree add --force --orphan -b $(GH_PAGES_BRANCH) $(GH_PAGES_DIR); \
+	fi
+	@mkdir -p $(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)
+	@cp $(AGENTSNOWCRAB_HTML) $(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)/index.html
+	@cd $(GH_PAGES_DIR) && git add $(AGENTSNOWCRAB_DIR)/index.html && \
+	  (git diff --cached --quiet || git commit -m "Publish agentsnowcrab dashboard") && \
+	  git push $(GH_PAGES_REMOTE) HEAD:$(GH_PAGES_BRANCH)
+	@git worktree remove --force $(GH_PAGES_DIR)
+
+# =============================================================================
+# Interactive dashboards
+# =============================================================================
+
+# R is not always on PATH; override when needed, e.g.
+#   make r-dashboard RSCRIPT="C:/Program Files/R/R-4.6.2/bin/x64/Rscript.exe"
+RSCRIPT          ?= Rscript
+DASHBOARD_CONFIG ?= configs/snowcrab.toml
+
+# R Shiny dashboard (agentcrabr), served on port 3840 by R/run.R.
+r-dashboard:
+	cd R && $(RSCRIPT) run.R
+
+# Julia/Bonito web dashboard for the configured run.
+julia-dashboard:
+	$(JULIA) --project=. scripts/organism_ibm.jl --config=$(DASHBOARD_CONFIG) --html=true
 
 ifeq ($(OS),Windows_NT)
 view: $(MAIN).pdf
