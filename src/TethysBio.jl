@@ -14,8 +14,7 @@ using Statistics
 using Parquet2
 using Interpolations
 using Tethys
-using TethysBathy
-using TethysClimateData
+using Tethys: TethysBathy, TethysClimateData
 using TethysHabitat
 using Zarr
 
