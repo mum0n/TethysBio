@@ -7,7 +7,7 @@ quantized aggregate cohorts that individuate at stage 12, with a separate surfac
 temperature field for pelagic stages; movement still evaluates a 9-point stencil
 rather than the full movement neighbourhood.
 
-A hosted build of an earlier version is at https://mum0n.github.io/agentsnowcrab/.
+A hosted build is at https://mum0n.github.io/TethysBio/agentsnowcrab/.
 
 Runs in any supported browser via Vite, or as a desktop Electron app. All data
 is stored internally (Zustand state + local JSON export/import); no external

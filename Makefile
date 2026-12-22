@@ -98,10 +98,10 @@ ifeq ($(OS),Windows_NT)
 agentsnowcrab:
 	powershell -NoProfile -Command "Set-Location '$(AGENTSNOWCRAB_DIR)'; if (-not (Test-Path 'node_modules')) { npm install; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE } }; npm run build; exit $$LASTEXITCODE"
 
-# Publish the standalone `agentsnowcrab/index.html` bundle to `gh-pages`.
+# Publish the standalone `agentsnowcrab/index.html` bundle under `agentsnowcrab/` on `gh-pages`.
 # Does not invoke npm; run `make agentsnowcrab` first if `src/` changed.
 agentsnowcrab-publish:
-	powershell -NoProfile -Command "$$ErrorActionPreference = 'Stop'; if (-not (Test-Path '$(AGENTSNOWCRAB_HTML)')) { throw 'Missing $(AGENTSNOWCRAB_HTML); run make agentsnowcrab first.' }; git ls-remote --exit-code --heads '$(GH_PAGES_REMOTE)' '$(GH_PAGES_BRANCH)' *> $$null; $$rc = $$LASTEXITCODE; if ($$rc -ne 0 -and $$rc -ne 2) { throw ('git ls-remote failed with exit code ' + $$rc) }; if (Test-Path '$(GH_PAGES_DIR)') { Remove-Item -Recurse -Force '$(GH_PAGES_DIR)' }; git worktree prune; if ($$rc -eq 0) { git fetch '$(GH_PAGES_REMOTE)' '$(GH_PAGES_BRANCH)'; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }; git worktree add --force --detach '$(GH_PAGES_DIR)' '$(GH_PAGES_REMOTE)/$(GH_PAGES_BRANCH)' } else { Write-Host 'Creating orphan $(GH_PAGES_BRANCH) branch'; git worktree add --force --orphan -b '$(GH_PAGES_BRANCH)' '$(GH_PAGES_DIR)' }; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }; New-Item -ItemType Directory -Force -Path '$(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)' | Out-Null; Copy-Item -Force '$(AGENTSNOWCRAB_HTML)' '$(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)/index.html'; Push-Location '$(GH_PAGES_DIR)'; git add '$(AGENTSNOWCRAB_DIR)/index.html'; git diff --cached --quiet; if ($$LASTEXITCODE -ne 0) { git commit -m 'Publish agentsnowcrab dashboard'; if ($$LASTEXITCODE -ne 0) { Pop-Location; exit $$LASTEXITCODE } }; git push '$(GH_PAGES_REMOTE)' 'HEAD:$(GH_PAGES_BRANCH)'; $$pushRc = $$LASTEXITCODE; Pop-Location; git worktree remove --force '$(GH_PAGES_DIR)'; exit $$pushRc"
+	powershell -NoProfile -Command "$$ErrorActionPreference = 'Stop'; if (-not (Test-Path '$(AGENTSNOWCRAB_HTML)')) { throw 'Missing $(AGENTSNOWCRAB_HTML); run make agentsnowcrab first.' }; git ls-remote --exit-code --heads '$(GH_PAGES_REMOTE)' '$(GH_PAGES_BRANCH)' *> $$null; $$rc = $$LASTEXITCODE; if ($$rc -ne 0 -and $$rc -ne 2) { throw ('git ls-remote failed with exit code ' + $$rc) }; if (Test-Path '$(GH_PAGES_DIR)') { Remove-Item -Recurse -Force '$(GH_PAGES_DIR)' }; git worktree prune; if ($$rc -eq 0) { git fetch '$(GH_PAGES_REMOTE)' '$(GH_PAGES_BRANCH)'; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }; git worktree add --force --detach '$(GH_PAGES_DIR)' '$(GH_PAGES_REMOTE)/$(GH_PAGES_BRANCH)' } else { git show-ref --verify --quiet 'refs/heads/$(GH_PAGES_BRANCH)'; if ($$LASTEXITCODE -eq 0) { git worktree add --force '$(GH_PAGES_DIR)' '$(GH_PAGES_BRANCH)' } else { Write-Host 'Creating orphan $(GH_PAGES_BRANCH) branch'; git worktree add --force --orphan -b '$(GH_PAGES_BRANCH)' '$(GH_PAGES_DIR)' } }; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }; New-Item -ItemType Directory -Force -Path '$(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)' | Out-Null; Copy-Item -Force '$(AGENTSNOWCRAB_HTML)' '$(GH_PAGES_DIR)/$(AGENTSNOWCRAB_DIR)/index.html'; Push-Location '$(GH_PAGES_DIR)'; git add '$(AGENTSNOWCRAB_DIR)/index.html'; git diff --cached --quiet; if ($$LASTEXITCODE -ne 0) { git commit -m 'Publish agentsnowcrab dashboard'; if ($$LASTEXITCODE -ne 0) { Pop-Location; exit $$LASTEXITCODE } }; git push '$(GH_PAGES_REMOTE)' 'HEAD:$(GH_PAGES_BRANCH)'; $$pushRc = $$LASTEXITCODE; Pop-Location; git worktree remove --force '$(GH_PAGES_DIR)'; exit $$pushRc"
 else
 agentsnowcrab:
 	cd $(AGENTSNOWCRAB_DIR) && { test -d node_modules || npm install; } && npm run build
@@ -116,9 +116,13 @@ agentsnowcrab-publish:
 	  rm -rf $(GH_PAGES_DIR); git worktree prune; \
 	  git worktree add --force --detach $(GH_PAGES_DIR) $(GH_PAGES_REMOTE)/$(GH_PAGES_BRANCH) || exit $$?; \
 	elif [ $$rc -eq 2 ]; then \
-	  echo "Creating orphan $(GH_PAGES_BRANCH) branch"; \
 	  rm -rf $(GH_PAGES_DIR); git worktree prune; \
-	  git worktree add --force --orphan -b $(GH_PAGES_BRANCH) $(GH_PAGES_DIR) || exit $$?; \
+	  if git show-ref --verify --quiet refs/heads/$(GH_PAGES_BRANCH); then \
+	    git worktree add --force $(GH_PAGES_DIR) $(GH_PAGES_BRANCH) || exit $$?; \
+	  else \
+	    echo "Creating orphan $(GH_PAGES_BRANCH) branch"; \
+	    git worktree add --force --orphan -b $(GH_PAGES_BRANCH) $(GH_PAGES_DIR) || exit $$?; \
+	  fi; \
 	else \
 	  echo "git ls-remote failed with exit code $$rc" >&2; exit $$rc; \
 	fi

@@ -1,7 +1,7 @@
 # Individual and Agent Based Models (TethysBio)
 
 A browser build of the related snow crab model is available at
-<https://mum0n.github.io/agentsnowcrab/>; it is not identical to TethysBio, as
+<https://mum0n.github.io/TethysBio/agentsnowcrab/>; it is not identical to TethysBio, as
 some features were simplified to run in the browser.
 
 The `TethysBio` framework implements a species-parameterized individual- and cohort-based simulation engine in Julia utilizing [`Agents.jl`](https://juliadynamics.github.io/Agents.jl/stable/). Biological processes, including growth allometry, maturation schedules, ecdysial phenology, and reproductive cycles, are decoupled from the generic simulation engine through the `SpeciesBehavior` dynamic dispatch interface. The reference implementation is calibrated for snow crab (*Chionoecetes opilio*) via `configs/snowcrab.toml`.
