@@ -648,7 +648,7 @@ Count the total abundance of the empirically measured benthic size fraction
 function empirical_measured_abundance(model)
     total = 0.0
     for org in allagents(model)
-        if org.stage >= EMPIRICALLY_MEASURED_STAGE
+        if org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature
             total += 1.0
         end
     end
@@ -1007,7 +1007,7 @@ function mortality_components(
     # Carrying capacity density feedback applies only to the empirically measured
     # size fraction (instars 8 and older, stage >= 11); younger fractions develop
     # without a strict upper limit.
-    feedback = if org.stage >= EMPIRICALLY_MEASURED_STAGE
+    feedback = if org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature
         max(1.0, Float64(density_feedback))
     else
         1.0

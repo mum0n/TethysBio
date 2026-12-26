@@ -16,9 +16,11 @@
 #   make view                   open TethysBio.pdf
 #   make clean                  remove LaTeX and pandoc intermediates
 #
-# Requirements: pandoc, and a LaTeX installation providing pdflatex (for the
+# Requirements: pandoc, and a LaTeX installation providing lualatex (for the
 # PDF target). Figure generation needs Julia with the plotting dependencies
-# (CairoMakie, JSON, NCDatasets) and writes into media/. The agentsnowcrab
+# (CairoMakie, JSON, NCDatasets) and writes into media/ (run
+# `julia --project=. scripts/run_stressor_experiment.jl` to regenerate the
+# 36-year multi-stressor experiment CSVs and Figures 1-2). The agentsnowcrab
 # dashboard needs Node.js/npm, and publishing needs git access to the gh-pages
 # branch of the origin remote. The R dashboard needs R with shiny.
 # =============================================================================
@@ -36,12 +38,12 @@ PROJECT    ?= .
 FIG_PROJECT ?= $(PROJECT)
 
 PANDOC     ?= pandoc
-PDFENGINE  ?= pdflatex
+PDFENGINE  ?= lualatex
 JULIA      ?= julia
 RSCRIPT    ?= Rscript
 
 PANDOC_COMMON = --from=markdown+tex_math_dollars+tex_math_single_backslash --citeproc --bibliography=$(BIB)
-PANDOC_PDF    = $(PANDOC_COMMON) --standalone --pdf-engine=$(PDFENGINE)
+PANDOC_PDF    = $(PANDOC_COMMON) --standalone --pdf-engine=$(PDFENGINE) --listings
 PANDOC_HTML   = $(PANDOC_COMMON) --standalone --to=html5 --mathjax --embed-resources
 
 AGENTSNOWCRAB_DIR  = agentsnowcrab

@@ -1295,5 +1295,30 @@ include("test_fixtures.jl")
         @test sch_log.is_fitted
         @test sch_log.r ≈ r_true rtol = 0.02
         @test sch_log.K ≈ k_true rtol = 0.02
+
+        # 8. Multiparous fecundity senescence uses actual shell_age in perform_reproduction!
+        p_sen = IBMParameters(
+            toggles = ProcessToggles(use_spermatheca = true, use_energetics = false)
+        )
+        m_sen = initialize_model(n_agents = 0, grid = (6, 6), seed = 106, params = p_sen)
+        m_sen.current_time = 6.0 * p_sen.simulation.days_per_year + 60.0
+        f_young = add_agent!((3, 3), m_sen, 12, female, 2500.0, 65.0, 120.0, 15.0,
+                             4.0 * p_sen.simulation.days_per_year + 60.0, 0.0, true, 0, 0.0, 2, true)
+        f_old   = add_agent!((3, 3), m_sen, 12, female, 3500.0, 65.0, 120.0, 15.0,
+                             60.0, 0.0, true, 0, 0.0, 2, true)
+        f_young.trait_fecundity_quantile = 0.5
+        f_old.trait_fecundity_quantile   = 0.5
+        perform_reproduction!(f_young.behavior, f_young, m_sen)
+        perform_reproduction!(f_old.behavior, f_old, m_sen)
+        @test f_young.egg_count > 0
+        @test f_old.egg_count > 0
+        @test f_old.egg_count < f_young.egg_count
+
+        # 9. local_crowding_feedback is continuous at r = 1
+        m_cr = initialize_model(n_agents = 1, grid = (6, 6), seed = 107)
+        o_cr = first(allagents(m_cr))
+        o_cr.stage = 12
+        abmproperties(m_cr)[:crowding_ratios] = fill(1.0 + 1e-6, 1, 1)
+        @test TethysBio.local_crowding_feedback(o_cr, m_cr) ≈ 1.0 atol = 1e-9
     end
 end

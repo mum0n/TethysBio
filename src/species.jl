@@ -1045,6 +1045,7 @@ function perform_reproduction!(::SpeciesBehavior, org::Organism, model)
                     is_primiparous = (
                         local_shell_age <= model.params.species.primiparous_shell_age_max
                     ),
+                    shell_age = local_shell_age,
                     fecundity_quantile = org.trait_fecundity_quantile,
                     rng = abmrng(model)
                 )

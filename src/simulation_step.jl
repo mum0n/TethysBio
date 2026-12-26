@@ -71,7 +71,7 @@ function local_crowding_feedback(org::Organism, model)::Float64
     (org.stage >= EMPIRICALLY_MEASURED_STAGE || org.is_mature) || return 1.0
     r = local_crowding_ratio(org.pos, model)
     r > 1.0 || return 1.0
-    return 1.0 + r^model.params.environment.benthic_carrying_capacity_exponent
+    return 1.0 + (r - 1.0)^model.params.environment.benthic_carrying_capacity_exponent
 end
 
 function crowding_escape_direction(pos::Tuple{Int, Int}, model)::Tuple{Float64, Float64}
@@ -390,6 +390,7 @@ function agent_step!(org::Organism, model)
                 model.total_catch_biomass_kg += (org.mass / 1000.0)
                 model.deaths_fishery += 1
                 _decrement_demographic_caches!(model, org, legal_size, adult_size)
+                decrement_local_crowding!(org, model)
                 remove_agent!(org, model)
                 return nothing
             end

@@ -6,7 +6,7 @@ some features were simplified to run in the browser.
 
 The `TethysBio` framework implements a species-parameterized individual- and cohort-based simulation engine in Julia utilizing [`Agents.jl`](https://juliadynamics.github.io/Agents.jl/stable/). Biological processes, including growth allometry, maturation schedules, ecdysial phenology, and reproductive cycles, are decoupled from the generic simulation engine through the `SpeciesBehavior` dynamic dispatch interface. The reference implementation is calibrated for snow crab (*Chionoecetes opilio*) via `configs/snowcrab.toml`.
 
-Complete mathematical formulations, ODD model specification, parameter inventory, verification audit, and literature citations are consolidated in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md) (with bibliography in [`references.bib`](references.bib)).
+Complete mathematical formulations, ODD model specification, parameter inventory, verification audit, replicated 36-year multi-stressor contrast experiment, and literature citations are consolidated in [`snowcrab_ibm_research_paper.md`](snowcrab_ibm_research_paper.md) (compiled to [`snowcrab_ibm_research_paper.pdf`](snowcrab_ibm_research_paper.pdf) and [`snowcrab_ibm_research_paper.html`](snowcrab_ibm_research_paper.html), with bibliography in [`references.bib`](references.bib)).
 
 ## Quick Start
 
@@ -29,7 +29,7 @@ Two reporting invariants characterize demographic accounting. In accordance with
 
 The framework consists of two complementary tiers:
 
-- **Generic simulation core**: Manages a closed, non-periodic two-dimensional spatial lattice (`GridSpace(grid; periodic = false)`), schedules agent execution via `Agents.Schedulers.Randomly()`, advances pre-individuation pelagic and early benthic instars (stages 1–11) within `AggregateGroup` cohort containers, individuates cohorts into spatial `Organism` agents at stage 12, and maintains demographic caches for state reporting.
+- **Generic simulation core**: Manages a closed, non-periodic two-dimensional spatial lattice (`GridSpace(grid; periodic = false)`), schedules agent execution via `Agents.Schedulers.Randomly()`, advances pre-individuation pelagic and early benthic instars (stages 1 to 11) within `AggregateGroup` cohort containers, individuates cohorts into spatial `Organism` agents at stage 12, and maintains demographic caches for state reporting.
 - **Biological parameterization layer**: Encapsulates developmental thresholds, allometric scaling constants, metabolic coefficients, and phenological schedules within eleven typed parameter sections in `IBMParameters`. Simulation code contains no hardcoded species constants. Baseline defaults are declared in `configs/default.toml`, while the complete snow crab calibration and operating scale are declared in `configs/snowcrab.toml`.
 
 ```text
@@ -65,6 +65,7 @@ TethysBio/
 ├── scripts/
 │   ├── organism_ibm.jl                 # simulation execution CLI
 │   ├── organism_orchestrator.jl        # parameter variation and calibration orchestrator
+│   ├── run_stressor_experiment.jl      # 36-year 8-scenario replicated multi-stressor contrast
 │   ├── research_workflow.jl           # non-interactive workflow: run, plot, fit, evaluate
 │   ├── fetch_environmental.jl          # ETOPO/WOA23 and coastline ingestion CLI
 │   ├── fit_macro_models.jl             # post-hoc macro-ecological model fitting and retrospective CLI
@@ -86,7 +87,7 @@ TethysBio/
 
 `TethysBio` is independent of external database or lakehouse stores. Environmental inputs, downloaded caches, simulation results, plots, and scratch caches are stored locally under `data/`, `outputs/`, and `scratch/`; paths escaping the project directory are rejected.
 
-Bathymetry and hydrography are read from `data/environmental/` and `data/inputs/`. Missing bathymetry is resolved through the shared `TethysBathy` repository (`fetch_local_bathymetry!`) and cached locally; WOA23 climatology can be downloaded directly into the local store. `environmental_input_status` reports local availability, `assimilate_environmental_inputs` fetches missing datasets, and `read_assimilated_environment` returns the fields used by the simulation. The default configuration (`configs/default.toml`) uses synthetic environmental fields without downloading data, whereas `configs/snowcrab.toml` enables local assimilated fields (`use_geodata = true`).
+Bathymetry and hydrography are read from `data/environmental/` and `data/inputs/`. Missing bathymetry is resolved through the companion `Tethys` bathymetry module (`fetch_local_bathymetry!`) and cached locally; WOA23 climatology can be downloaded directly into the local store. `environmental_input_status` reports local availability, `assimilate_environmental_inputs` fetches missing datasets, and `read_assimilated_environment` returns the fields used by the simulation. The default configuration (`configs/default.toml`) uses synthetic environmental fields without downloading data, whereas `configs/snowcrab.toml` enables local assimilated fields (`use_geodata = true`).
 
 ## Performance, Scaling, and Stability Invariants
 
@@ -103,7 +104,7 @@ Median milliseconds per simulated day from a three-replicate benchmark of 1,500 
 | $200 \times 200$ | 30.7 | 29.3 |
 | $1000 \times 1000$ | 40.3 | 49.9 |
 
-End-to-end timing of the shipped snow crab configuration measured $32.6\text{ ms/day}$ for bare dynamics (~24 s for a 730-day two-year run, or ~36 s with default per-step observation columns). Two cost drivers operate concurrently: environmental field updates scale with total cell count ($N_x N_y$), whereas individual neighborhood queries scale with local cell occupancy, which is highest on compact grids. Passing a sampling interval `when` to `run_simulation` reduces observation overhead on multi-decadal runs.
+End-to-end timing of the shipped snow crab configuration on the $1000 \times 1000$ grid measured $40.3\text{ ms/day}$ for bare dynamics (~29 s for a 730-day two-year run, or ~36 s with default per-step observation columns). Two cost drivers operate concurrently: environmental field updates scale with total cell count ($N_x N_y$), whereas individual neighborhood queries scale with local cell occupancy, which is highest on compact grids. Passing a sampling interval `when` to `run_simulation` reduces observation overhead on multi-decadal runs.
 
 ### Key Optimizations
 
@@ -114,8 +115,8 @@ End-to-end timing of the shipped snow crab configuration measured $32.6\text{ ms
 
 ### Stability Invariants
 
-- **Carrying capacity bound**: Benthic carrying capacity $K$ must strictly exceed initial seeded abundance $N_0$; otherwise the crowding multiplier $1 + (N / K)^\gamma$ inflates mortality hazards on day one and causes artificial extinction. The constructor warns if $N_0 > K$.
-- **Asymptotic size ceilings**: Empirical Hiatt log-scale slopes slightly exceed unity; sex-specific ceilings (`max_size_male = 160.0` mm, `max_size_female = 95.0` mm) and saturating exponential stage lower-bound curves prevent unbounded size growth across high instars.
+- **Carrying capacity and crowding continuity**: Benthic carrying capacity $K$ must strictly exceed initial seeded abundance $N_0$; otherwise the global crowding multiplier $1 + (N / K)^\gamma$ inflates mortality hazards on day one and causes artificial extinction (the constructor warns if $N_0 > K$). Local $B \times B$ tile crowding uses the $C^0$-continuous form $1 + (D_{\text{local}} / K_{\text{den}} - 1)^\gamma$ for $D_{\text{local}} > K_{\text{den}}$ ($1.0$ below $K_{\text{den}}$) over empirically measured instars ($\text{stage} \ge 11$ or mature), with tile counts decremented immediately on fishery harvest.
+- **Asymptotic size ceilings and reproductive senescence**: Empirical Hiatt log-scale slopes slightly exceed unity; sex-specific ceilings (`max_size_male = 160.0` mm, `max_size_female = 95.0` mm) and saturating exponential stage lower-bound curves prevent unbounded size growth across high instars. Multiparous fecundity senescence (`shell_age > 3.0` yr) is applied directly in `perform_reproduction!`.
 
 ## Configuration and Command-Line Interface
 
@@ -127,7 +128,7 @@ julia --project=. scripts/organism_ibm.jl [OPTIONS]
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--config=<path>` | String | — | Overlay TOML layered on top of `default.toml`. |
+| `--config=<path>` | String | none | Overlay TOML layered on top of `default.toml`. |
 | `--days=<int>` | Integer | `730` | Simulation duration in days. |
 | `--n_agents=<int>` | Integer | cohort sum | Overrides initial individuated population, rescaling sex-cohort vectors. |
 | `--grid=<nx,ny>` | Int,Int | `100,100` | 2D spatial grid dimensions (`--grid_nx`, `--grid_ny` also accepted). |
@@ -136,7 +137,7 @@ julia --project=. scripts/organism_ibm.jl [OPTIONS]
 | `--temp_multiplier=<float>` | Float | `1.0` | Seasonal temperature amplitude multiplier (legacy alias `--temp_amplitude`). |
 | `--benthic_carrying_capacity=<float>` | Float | `6000.0` | Total benthic carrying capacity for empirically measured instars. |
 | `--fishing_probability_daily=<float>` | Float | `0.0` | Daily capture probability per legal male (master fishery switch). |
-| `--fishing_harvest_rate_annual=<float>` | Float | `0.0` | Finite annual harvest rate (`0`–`0.99`); overrides daily probability when `> 0`. |
+| `--fishing_harvest_rate_annual=<float>` | Float | `0.0` | Finite annual harvest rate (`0` to `0.99`, fully selected $S_{\text{trap}} \to 1$); overrides daily probability when `> 0`. |
 | `--frequency_days=<float>` | Float | `365.0` | Output sampling interval (days). |
 | `--snapshot_day=<float>` | Float | `274.0` | Annual survey snapshot day of year (~1 September). |
 | `--save=<bool>` | Bool | `true` | Write annual Zstd-compressed Parquet indicators under `data/results/`. |
@@ -153,7 +154,10 @@ When `output.save = true`, annual indicators are written to `data/results/<save_
 ```powershell
 julia --project=. scripts/fit_macro_models.jl --file=simulation_results --retro
 julia --project=. scripts/organism_orchestrator.jl --vary="temp_offset=2.0:1.0:5.0;fishing_probability_daily=0.0,0.02,0.05" --days=1095 --runs=3
+julia --project=. scripts/run_stressor_experiment.jl
 ```
+
+`scripts/run_stressor_experiment.jl` executes the 40-run (8 scenarios x 5 seeds) 36-year multi-stressor contrast experiment, saving outputs to `../lakehouse/TethysBio/experiments/stressor_contrast_36yr/` and generating the manuscript figures in `media/`.
 
 ## Programmatic API and Interactive Dashboards
 
